@@ -44,6 +44,7 @@ from .pins import (
     number,
     setpoint,
 )
+from .schedule import schedule_attributes
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -130,6 +131,9 @@ def _descriptions(pins: dict[str, Any], model: str) -> list[EvoSensorDescription
 
 
 class EvoSensor(EvoEntity, SensorEntity):
+    _unrecorded_attributes = frozenset(
+        {"channel", "schedule", "ramp", "schedule_unit", "editable", "read_only_reason"}
+    )
     entity_description: EvoSensorDescription
 
     def __init__(self, coordinator: EvoCoordinator, description: EvoSensorDescription) -> None:
@@ -143,6 +147,15 @@ class EvoSensor(EvoEntity, SensorEntity):
         if description.only_in_modes and pins.get(description.channel.mode_pin) not in description.only_in_modes:
             return None
         return description.convert(pins.get(description.pin))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """The channel's schedule, for the schedule card."""
+        channel = self.entity_description.channel
+        if self.entity_description.translation_key != "setpoint":
+            return None
+        data = self.coordinator.data
+        return schedule_attributes(channel, data.pins, data.online)
 
 
 class RawPinSensor(EvoEntity, SensorEntity):

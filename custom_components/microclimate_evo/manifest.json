@@ -1,6 +1,7 @@
 {
   "domain": "microclimate_evo",
   "name": "Microclimate Evo",
+  "after_dependencies": ["frontend"],
   "codeowners": ["@dark-web"],
   "config_flow": true,
   "documentation": "https://github.com/dark-web/ha_microclimate_evo",
