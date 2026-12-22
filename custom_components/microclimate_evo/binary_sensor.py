@@ -8,7 +8,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import EvoConfigEntry, EvoCoordinator
 from .entity import EvoEntity
-from .pins import SWITCHED_CHANNEL, SWITCHED_OUTPUT_PIN, number
+from .pins import SWITCHED_CHANNEL, SWITCHED_OUTPUT_PIN, switched_on
 
 
 class OnlineSensor(EvoEntity, BinarySensorEntity):
@@ -34,8 +34,7 @@ class SwitchedChannelSensor(EvoEntity, BinarySensorEntity):
 
     @property
     def is_on(self) -> bool | None:
-        level = number(self.coordinator.data.pins.get(SWITCHED_OUTPUT_PIN))
-        return None if level is None else level > 0
+        return switched_on(self.coordinator.data.pins)
 
 
 async def async_setup_entry(

@@ -9,12 +9,10 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import EvoConfigEntry, EvoCoordinator
 from .entity import EvoEntity
-from .pins import SWITCH_PIN, SWITCHED_CHANNEL, can_switch, number
+from .pins import SWITCH_PIN, SWITCHED_CHANNEL, can_switch, switched_on
 
 
 class ChannelSwitch(EvoEntity, SwitchEntity):
-    """Shows what the channel is set to. The binary sensor shows the output."""
-
     _attr_translation_key = "switched_channel"
 
     def __init__(self, coordinator: EvoCoordinator) -> None:
@@ -27,8 +25,7 @@ class ChannelSwitch(EvoEntity, SwitchEntity):
 
     @property
     def is_on(self) -> bool | None:
-        level = number(self.coordinator.data.pins.get(SWITCH_PIN))
-        return None if level is None else level > 0
+        return switched_on(self.coordinator.data.pins)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self.coordinator.async_switch_channel(True)
