@@ -93,7 +93,8 @@
         "name": "{channel} output type",
         "state": {
           "on_off": "On/off",
-          "dimming": "Dimming"
+          "dimming": "Dimming",
+          "pulse": "Pulse"
         }
       },
       "periodic_interval": {

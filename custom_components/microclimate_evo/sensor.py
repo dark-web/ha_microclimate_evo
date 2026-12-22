@@ -29,6 +29,7 @@ from .entity import EvoEntity
 from .pins import (
     CONTROLS,
     HEAT_CHANNELS,
+    HEAT_TYPES,
     MODE_DAY_NIGHT,
     MODE_PERIODIC,
     MODES,
@@ -36,7 +37,7 @@ from .pins import (
     PERIODIC_INTERVAL_PIN,
     SWITCHED_CHANNEL,
     SWITCHED_TEMPERATURE_PIN,
-    TYPES,
+    SWITCHED_TYPES,
     Channel,
     clock_time,
     is_celsius,
@@ -81,11 +82,11 @@ def _descriptions(pins: dict[str, Any], model: str) -> list[EvoSensorDescription
                 )
             )
 
-    def add_setup(channel: Channel) -> None:
+    def add_setup(channel: Channel, types: dict[int, str]) -> None:
         for key, pin, names in (
             ("mode", channel.mode_pin, MODES),
             ("control", channel.control_pin, CONTROLS),
-            ("output_type", channel.type_pin, TYPES),
+            ("output_type", channel.type_pin, types),
         ):
             add(key, pin, names.get, channel, device_class=SensorDeviceClass.ENUM,
                 options=list(names.values()), entity_category=EntityCategory.DIAGNOSTIC)
@@ -107,13 +108,13 @@ def _descriptions(pins: dict[str, Any], model: str) -> list[EvoSensorDescription
             native_unit_of_measurement=UnitOfTime.MINUTES, suggested_display_precision=0,
             entity_category=EntityCategory.DIAGNOSTIC)
         add_alarms(channel)
-        add_setup(channel)
+        add_setup(channel, HEAT_TYPES)
 
     if SWITCHED_CHANNEL.in_use(pins):
         if model != "connected_pro":  # The Pro has a humidity sensor here.
             add("temperature", SWITCHED_TEMPERATURE_PIN, number, SWITCHED_CHANNEL, **temperature)
             add_alarms(SWITCHED_CHANNEL)
-        add_setup(SWITCHED_CHANNEL)
+        add_setup(SWITCHED_CHANNEL, SWITCHED_TYPES)
         add("on_time", SWITCHED_CHANNEL.period_time_pin(0), _time_text, SWITCHED_CHANNEL,
             only_in_modes=(MODE_DAY_NIGHT, MODE_PERIODIC), entity_category=EntityCategory.DIAGNOSTIC)
         add("off_time", SWITCHED_CHANNEL.period_time_pin(1), _time_text, SWITCHED_CHANNEL,

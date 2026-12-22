@@ -5,9 +5,9 @@ checked against the setpoints and light changes the thermostats made. Only
 pins whose meaning was checked that way are listed. The rest stay available as
 raw sensors.
 
-What a value means depends on the channel's settings. In fixed control the
-Evo manual says a dimming channel outputs a set percentage with no temperature
-control, so writing a temperature there would set a heater's power. That is
+What a value means depends on the channel's settings. In fixed control a
+heating channel outputs a set percentage with no temperature control, and its
+setpoint reads "29.4%" instead of "29.4C", so writing a temperature there would set a heater's power. That is
 why setpoints may only be written while takes_setpoints() is true.
 
 Each channel has a block of 30 pins laid out the same way: v30 for channel 1,
@@ -21,15 +21,16 @@ from typing import Any
 
 PERIODS = 8
 
-# Read back after changing each setting in the app on channel 3 of a Connected 2.
+# Read back after changing each setting in the app on a Connected 2.
 MODES = {0: "constant", 1: "day_night", 2: "multi", 3: "periodic", 4: "seasonal"}
 MODE_DAY_NIGHT = 1
 MODE_MULTI = 2
 MODE_PERIODIC = 3
 CONTROLS = {0: "fixed", 1: "heating", 2: "cooling"}
 TEMPERATURE_CONTROLS = (1, 2)
-# The value for pulse has not been seen.
-TYPES = {0: "on_off", 1: "dimming"}
+# 0 means pulse on a heating channel, which the app does not let you set to on/off.
+HEAT_TYPES = {0: "pulse", 1: "dimming"}
+SWITCHED_TYPES = {0: "on_off"}
 
 
 @dataclass(frozen=True)

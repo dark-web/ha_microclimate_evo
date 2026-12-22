@@ -33,7 +33,6 @@ Anyone who has the token can control the heating. Do not post it in an issue.
 - The thermostat reaches a period's setpoint **at** the period's time. With a 120-minute ramp, a 09:00 period starts to ramp at 07:00.
 - Period times are not the same on every thermostat. Check the `time` attribute before you copy a schedule to it.
 - The setpoints are only available in Multi mode with heating or cooling control, and nothing is written in any other setup. In fixed control the same values are an output percentage, not a temperature.
-- The output type shows as unknown for pulse, because its value has not been seen yet.
 - Switching a channel to Multi in the app can put its times in order, so a period's number can change. Go by the `time` attribute.
 - The switch is unavailable outside constant mode with fixed control, because the thermostat then decides the output itself. The switch shows what the channel is set to, and the state shows its actual output.
 - The on and off times are only shown while the on/off channel is in day and night or periodic mode. In periodic mode they are the start and finish.

@@ -344,3 +344,19 @@ async def test_switch_refuses_other_settings(hass, aioclient_mock, change):
     assert updates(aioclient_mock) == []
     await entry.runtime_data.async_refresh()
     assert hass.states.get("switch.rex_light").state == "unavailable"
+
+
+@pytest.mark.parametrize(
+    ("change", "output_type", "setpoint", "number_state"),
+    [
+        ({"v54": 0, "v8": "29.4C"}, "pulse", "29.4", "26.0"),
+        ({"v52": 0, "v8": "29.4%"}, "dimming", "unknown", "unavailable"),
+    ],
+)
+async def test_heating_channel_pulse_and_fixed(hass, aioclient_mock, change, output_type, setpoint, number_state):
+    """As read from a Connected 2: fixed control turns the setpoint into a percentage."""
+    mock_cloud(aioclient_mock, {**fixture("connected_2"), **change})
+    await add_entry(hass)
+    assert hass.states.get("sensor.rex_lamp_a_output_type").state == output_type
+    assert hass.states.get("sensor.rex_lamp_a_current_setpoint").state == setpoint
+    assert hass.states.get("number.rex_lamp_a_period_2_setpoint").state == number_state
