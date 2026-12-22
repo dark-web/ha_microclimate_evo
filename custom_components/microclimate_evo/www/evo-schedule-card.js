@@ -16,7 +16,7 @@ const DRAG_MINUTES = 5;
 const DRAG_DEGREES = 0.5;
 const DRAG_START_PX = 4;
 const HEIGHT = 250;
-const PLOT = { left: 34, right: 12, top: 34, bottom: 24 };
+const PLOT = { left: 42, right: 12, top: 34, bottom: 24 };
 const SAVED_WAIT_MS = 5000;
 
 const READ_ONLY = {
@@ -587,7 +587,7 @@ class EvoScheduleCard extends HTMLElement {
     const step = [1, 2, 5, 10, 20, 50].find((s) => (high - low) / s <= 6) ?? 100;
     for (let v = Math.ceil(low / step) * step; v <= high; v += step) {
       parts.push(`<line class="grid" x1="${PLOT.left}" x2="${width - PLOT.right}" y1="${y(v)}" y2="${y(v)}"/>`);
-      parts.push(`<text class="tick" x="${PLOT.left - 8}" y="${y(v) + 4}" text-anchor="end">${v}</text>`);
+      parts.push(`<text class="tick" x="${PLOT.left - 16}" y="${y(v) + 4}" text-anchor="end">${v}</text>`);
     }
     const hours = w < 360 ? 6 : 3;
     for (let hour = 0; hour <= 24; hour += hours) {

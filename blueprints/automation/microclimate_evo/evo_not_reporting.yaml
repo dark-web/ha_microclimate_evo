@@ -1,0 +1,139 @@
+blueprint:
+  name: Microclimate Evo stopped reporting
+  description: >-
+    Alerts you when an Evo thermostat stops reporting to Microclimate's cloud. If
+    you choose a smart plug, it first turns the Evo's power off and on, then tells
+    you whether that worked. It does nothing while Home Assistant cannot reach the
+    cloud.
+
+    It treats the plug as always on: if it finds the plug off for 2 minutes, it
+    turns it on. Disable the automation before you switch the plug off yourself.
+  domain: automation
+  source_url: https://github.com/dark-web/ha_microclimate_evo/blob/main/blueprints/automation/microclimate_evo/evo_not_reporting.yaml
+  input:
+    last_reported:
+      name: Last reported sensor
+      selector:
+        entity:
+          filter:
+            integration: microclimate_evo
+            device_class: timestamp
+    plug:
+      name: Smart plug (optional)
+      description: The plug that powers this Evo and nothing else that matters. Leave empty for an alert only.
+      default: []
+      selector:
+        entity:
+          filter:
+            domain: switch
+    silent_minutes:
+      name: Silent for
+      default: 15
+      selector:
+        number:
+          min: 5
+          max: 120
+          unit_of_measurement: min
+    limit_hours:
+      name: Wait between resets
+      description: If the Evo stays silent, it is reset and you are alerted again after this time.
+      default: 6
+      selector:
+        number:
+          min: 1
+          max: 48
+          unit_of_measurement: h
+    alert:
+      name: Alert
+      description: What to do to alert you. Use the variables title and message in the text.
+      default:
+        - action: persistent_notification.create
+          data:
+            title: "{{ title }}"
+            message: "{{ message }}"
+      selector:
+        action:
+
+mode: single
+max_exceeded: silent
+
+trigger_variables:
+  last_reported: !input last_reported
+
+variables:
+  plug_input: !input plug
+  plug: "{{ plug_input if plug_input is string else (plug_input | first | default('')) }}"
+  silent_minutes: !input silent_minutes
+  limit_hours: !input limit_hours
+  evo: "{{ device_attr(last_reported, 'name_by_user') or device_attr(last_reported, 'name') or last_reported }}"
+  title: "{{ evo }} stopped reporting"
+
+triggers:
+  - trigger: time_pattern
+    minutes: /1
+    id: check
+  # The next two make sure the plug never stays off, for example if Home
+  # Assistant restarts between turning it off and on.
+  - trigger: homeassistant
+    event: start
+    id: plug_off
+  - trigger: state
+    entity_id: !input plug
+    to: "off"
+    for:
+      minutes: 2
+    id: plug_off
+
+conditions:
+  - condition: or
+    conditions:
+      - "{{ trigger.id == 'plug_off' and plug != '' and is_state(plug, 'off') }}"
+      # The sensor changes every minute while the Evo reports. last_changed also
+      # restarts when Home Assistant or the cloud comes back, which gives the Evo
+      # time to reconnect after an outage.
+      - >-
+        {{ trigger.id == 'check' and has_value(last_reported)
+           and now() - states[last_reported].last_changed > timedelta(minutes=silent_minutes)
+           and (this.attributes.last_triggered is none
+                or now() - this.attributes.last_triggered > timedelta(hours=limit_hours)) }}
+
+actions:
+  - variables:
+      last_seen: "{{ (states(last_reported) | as_datetime | as_local).strftime('%H:%M on %d %B') if has_value(last_reported) else 'an unknown time' }}"
+  - if: "{{ plug == '' }}"
+    then:
+      - variables:
+          message: "{{ evo }} last reported at {{ last_seen }}. Check it."
+      - sequence: !input alert
+      - stop: No plug to reset
+  - if: "{{ trigger.id == 'check' }}"
+    then:
+      - action: switch.turn_off
+        target:
+          entity_id: "{{ plug }}"
+        continue_on_error: true
+      - delay:
+          seconds: 10
+  - repeat:
+      sequence:
+        - action: switch.turn_on
+          target:
+            entity_id: "{{ plug }}"
+          continue_on_error: true
+        - delay:
+            seconds: 15
+      until: "{{ is_state(plug, 'on') or repeat.index >= 20 }}"
+  - variables:
+      powered_at: "{{ now().timestamp() }}"
+  - wait_template: "{{ has_value(last_reported) and as_timestamp(states(last_reported)) > powered_at }}"
+    timeout:
+      minutes: 10
+    continue_on_timeout: true
+  - variables:
+      message: >-
+        {{ evo }} last reported at {{ last_seen }}.
+        {% if not is_state(plug, 'on') %}Its plug did not turn back on, so it may have no power. Check it now.
+        {% else %}Its {{ 'power was turned off and on' if trigger.id == 'check' else 'plug was found off and was turned on' }},
+        {% if wait.completed %}and it is reporting again.
+        {% else %}but it is still not reporting. Check it now.{% endif %}{% endif %}
+  - sequence: !input alert

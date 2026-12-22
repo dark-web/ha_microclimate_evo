@@ -10,12 +10,14 @@ from homeassistant.helpers.typing import ConfigType
 from .api import EvoClient
 from .const import DOMAIN
 from .coordinator import EvoConfigEntry, EvoCoordinator
+from .services import async_setup_services
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.NUMBER, Platform.SENSOR, Platform.SWITCH]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.NUMBER, Platform.SENSOR, Platform.SWITCH, Platform.TIME]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    async_setup_services(hass)
     if "frontend" in hass.config.components:
         from .frontend import async_register_card
 

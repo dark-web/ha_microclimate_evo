@@ -1,22 +1,35 @@
 """Tests against a mocked Blynk cloud."""
+import asyncio
 import json
 import re
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 import aiohttp
 import pytest
+import voluptuous as vol
+from homeassistant.components.automation.config import AUTOMATION_BLUEPRINT_SCHEMA
+from homeassistant.components.blueprint.models import Blueprint, BlueprintInputs
 from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_USER, ConfigEntryState
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+from homeassistant.core import CoreState, State
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+from homeassistant.util.yaml import load_yaml
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_mock_service,
+    mock_restore_cache_with_extra_data,
+)
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMockResponse
 
 from custom_components.microclimate_evo.config_flow import _unique_id
-from custom_components.microclimate_evo.const import BASE_URL, DOMAIN, SCAN_INTERVAL
+from custom_components.microclimate_evo.const import BASE_URL, DOMAIN
 from custom_components.microclimate_evo.diagnostics import async_get_config_entry_diagnostics
 
 TOKEN = "secret-token-1"
@@ -89,7 +102,7 @@ async def test_entities_and_new_pins(hass, aioclient_mock):
     assert hass.states.get("sensor.rex_raw_v3").state == "[1, 2]"
 
     mock_cloud(aioclient_mock, pins={"v3": [1], "v9": 5}, online="false")
-    async_fire_time_changed(hass, dt_util.utcnow() + SCAN_INTERVAL * 2)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=60))
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get("binary_sensor.rex_cloud_connection").state == "off"
     assert hass.states.get("sensor.rex_raw_v1").state == "unavailable"
@@ -142,7 +155,7 @@ def fixture(model):
 
 
 def number_states(hass):
-    return sorted(s.entity_id for s in hass.states.async_all("number"))
+    return sorted(s.entity_id for s in hass.states.async_all("number") if s.entity_id.endswith("_setpoint"))
 
 
 async def test_two_heating_channels(hass, aioclient_mock):
@@ -154,7 +167,7 @@ async def test_two_heating_channels(hass, aioclient_mock):
     assert state("sensor.rex_lamp_b_current_setpoint") == "26.3"
     assert float(state("sensor.rex_lamp_b_power")) == pytest.approx(32.94, abs=0.01)
     assert float(state("sensor.rex_light_temperature")) == pytest.approx(23.96, abs=0.01)
-    assert float(state("sensor.rex_lamp_a_ramp_time")) == 120
+    assert float(state("number.rex_lamp_a_ramp_time")) == 120
     assert state("sensor.rex_lamp_a_mode") == "multi"
     assert (state("sensor.rex_lamp_b_control"), state("sensor.rex_lamp_b_output_type")) == ("heating", "dimming")
     assert (state("sensor.rex_light_control"), state("sensor.rex_light_output_type")) == ("fixed", "on_off")
@@ -379,6 +392,395 @@ async def test_switch_off_a_light_the_schedule_turned_on(hass, aioclient_mock, m
     assert updates(aioclient_mock) == [{"token": TOKEN, "v93": "0"}]
     assert hass.states.get("switch.rex_light").state == "on"  # the output did not follow in this test
     assert "has not acted on it yet" in caplog.text
+
+
+LAMP_B_TIMES = [f"v{pin}" for pin in range(62, 78, 2)]
+
+
+def stored_time(seconds):
+    return f"{seconds}\0{seconds}\0Etc/UTC\x000"
+
+
+class FakeCloud:
+    """Keeps what is written, as Blynk does, and records the requests."""
+
+    def __init__(self, aioclient_mock, pins, fail_after=None):
+        self.pins = dict(pins)
+        self.sent = []
+        self.online = True
+        self.fail_after = fail_after
+        aioclient_mock.clear_requests()
+        for path, answer in (
+            ("getAll", lambda: json.dumps(self.pins)),
+            ("isHardwareConnected", lambda: json.dumps(self.online)),
+        ):
+            aioclient_mock.get(f"{BASE_URL}/{path}", side_effect=self._reply(answer))
+        aioclient_mock.get(f"{BASE_URL}/update", side_effect=self._update)
+
+    def _reply(self, answer):
+        async def reply(method, url, data):
+            return AiohttpClientMockResponse(method, url, text=answer())
+
+        return reply
+
+    async def _update(self, method, url, data):
+        if self.fail_after is not None and len(self.sent) >= self.fail_after:
+            return AiohttpClientMockResponse(method, url, status=500)
+        pin = next(key for key in url.query if key != "token")
+        parts = url.query.getall(pin)
+        self.sent.append((pin, parts))
+        self.pins[pin] = "\0".join(parts) if len(parts) > 1 else float(parts[0])
+        times = [int(self.pins[p].split("\0")[0]) for p in LAMP_B_TIMES]
+        assert times == sorted(set(times)), "the thermostat would reorder the periods"
+        return AiohttpClientMockResponse(method, url, text="")
+
+
+async def set_time(hass, value, period=4):
+    await hass.services.async_call(
+        "time", "set_value", {"entity_id": f"time.rex_lamp_b_period_{period}_time", "time": value}, blocking=True
+    )
+
+
+async def test_write_time(hass, aioclient_mock):
+    cloud = FakeCloud(aioclient_mock, fixture("connected_3"))
+    await add_entry(hass)
+    assert len(hass.states.async_all("time")) == 16
+    assert hass.states.get("time.rex_lamp_b_period_4_time").state == "09:00:00"
+    await set_time(hass, "09:00:00")
+    assert cloud.sent == []
+    await set_time(hass, "09:30:20")
+    assert cloud.sent == [("v68", ["34200", "34200", "Etc/UTC", "0"])]
+    assert hass.states.get("time.rex_lamp_b_period_4_time").state == "09:30:00"
+    assert hass.states.get("number.rex_lamp_b_period_4_setpoint").attributes["time"] == "09:30"
+    await set_time(hass, "23:59:00", period=8)
+    await set_time(hass, "00:01:00", period=1)
+    assert [parts[0] for _, parts in cloud.sent[1:]] == ["86340", "60"]
+
+
+@pytest.mark.parametrize(
+    ("value", "change", "message"),
+    [
+        ("06:00:00", {}, "after period 3"),
+        ("12:00:00", {}, "before period 5"),
+        ("13:00:00", {}, "before period 5"),
+        ("10:00:00", {"v83": 1}, "Multi mode"),
+        ("10:00:00", {"v82": 0}, "Multi mode"),
+        ("10:00:00", {"v66": None}, "no readable time"),
+        ("10:00:00", {"v68": "32400"}, "unknown format"),
+        ("10:00:00", {"v68": "32400\x0036000\0Etc/UTC\x000"}, "unknown format"),
+    ],
+)
+async def test_time_refused(hass, aioclient_mock, value, change, message):
+    cloud = FakeCloud(aioclient_mock, fixture("connected_3"))
+    await add_entry(hass)
+    cloud.pins.update(change)
+    with pytest.raises(HomeAssistantError, match=f"{message}.*Nothing was changed"):
+        await set_time(hass, value)
+    assert cloud.sent == []
+
+
+async def test_time_changed_by_the_cloud_is_an_error(hass, aioclient_mock, monkeypatch):
+    monkeypatch.setattr("custom_components.microclimate_evo.coordinator.READ_BACK_DELAY", 0)
+    pins = fixture("connected_3")
+    mock_cloud(aioclient_mock, pins)
+    entry = await add_entry(hass)
+
+    async def store(pin, value):
+        mock_cloud(aioclient_mock, {**pins, pin: value.replace("Etc/UTC", "")})
+
+    entry.runtime_data.client.async_set_pin = store
+    with pytest.raises(HomeAssistantError, match="did not keep"):
+        await set_time(hass, "10:00:00")
+
+
+async def test_write_ramp(hass, aioclient_mock):
+    cloud = FakeCloud(aioclient_mock, fixture("connected_3"))
+    entry = await add_entry(hass)
+    call = {"entity_id": "number.rex_lamp_b_ramp_time", "value": 90}
+    await hass.services.async_call("number", "set_value", call, blocking=True)
+    assert cloud.sent == [("v78", ["90"])]
+    assert float(hass.states.get("number.rex_lamp_b_ramp_time").state) == 90
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call("number", "set_value", {**call, "value": 181}, blocking=True)
+    cloud.pins["v83"] = 0
+    with pytest.raises(HomeAssistantError, match="Multi mode"):
+        await hass.services.async_call("number", "set_value", {**call, "value": 60}, blocking=True)
+    assert len(cloud.sent) == 1
+    await entry.runtime_data.async_refresh()
+    assert hass.states.get("number.rex_lamp_b_ramp_time").state == "unavailable"
+
+
+async def test_old_ramp_sensor_is_removed(hass, aioclient_mock):
+    mock_cloud(aioclient_mock, fixture("connected_3"))
+    entry = await add_entry(hass)
+    registry = er.async_get(hass)
+    old = registry.async_get_or_create("sensor", DOMAIN, f"{entry.entry_id}_channel_1_ramp", config_entry=entry)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert registry.async_get(old.entity_id) is None
+
+
+async def set_schedule(hass, times, values, entity="sensor.rex_lamp_b_current_setpoint", **extra):
+    periods = [{"time": at, "temperature": value} for at, value in zip(times, values, strict=True)]
+    await hass.services.async_call(
+        DOMAIN, "set_schedule", {"entity_id": entity, "periods": periods, **extra}, blocking=True
+    )
+
+
+VALUES = [20, 19.5, 24, 26, 28, 31, 28, 23]
+GRID = [f"{hour:02}:00" for hour in range(0, 24, 3)]
+
+
+@pytest.mark.parametrize(
+    "times",
+    [
+        ["01:00", "04:00", "07:00", "10:00", "13:00", "16:00", "19:00", "22:00"],  # all later
+        ["03:00", "07:00", "12:00", "16:00", "18:00", "20:00", "22:00", "23:59"],
+        ["00:00", "00:01", "00:02", "00:03", "00:04", "00:05", "00:06", "00:07"],  # all earlier
+        ["00:00", "09:00", "09:01", "09:02", "09:03", "09:04", "09:05", "23:59"],  # both ways
+    ],
+)
+async def test_set_schedule(hass, aioclient_mock, times):
+    """FakeCloud checks after every write that the times are still in order."""
+    cloud = FakeCloud(aioclient_mock, fixture("connected_3"))
+    before = dict(cloud.pins)
+    await add_entry(hass)
+    await set_schedule(hass, times, VALUES, ramp=60)
+    seconds = [int(t[:2]) * 3600 + int(t[3:]) * 60 for t in times]
+    assert [cloud.pins[pin] for pin in LAMP_B_TIMES] == [stored_time(s) for s in seconds]
+    assert [cloud.pins[f"v{pin}"] for pin in range(63, 79, 2)] == VALUES
+    assert cloud.pins["v78"] == 60
+    changed = {pin for pin in before if before[pin] != cloud.pins[pin]}
+    assert changed == {pin for pin, _ in cloud.sent}
+    assert changed <= {f"v{pin}" for pin in range(62, 79)}
+
+    cloud.sent.clear()
+    await set_schedule(hass, GRID, VALUES)  # and back again
+    assert [cloud.pins[pin] for pin in LAMP_B_TIMES] == [before[pin] for pin in LAMP_B_TIMES]
+    assert cloud.pins["v78"] == 60
+
+
+async def test_set_schedule_refusals(hass, aioclient_mock):
+    cloud = FakeCloud(aioclient_mock, fixture("connected_3"))
+    await add_entry(hass)
+    for times, values in ((GRID[:7], VALUES[:7]), (["03:00", *GRID[1:]], VALUES), (GRID, [*VALUES[:7], 41])):
+        with pytest.raises(vol.Invalid):
+            await set_schedule(hass, times, values)
+    with pytest.raises(vol.Invalid):
+        await set_schedule(hass, GRID, VALUES, ramp=181)
+    for entity in ("sensor.rex_lamp_b_temperature", "sensor.rex_light_temperature"):
+        with pytest.raises(ServiceValidationError, match="current setpoint"):
+            await set_schedule(hass, GRID, VALUES, entity=entity)
+
+    pins = dict(cloud.pins)
+    for change, message in (
+        ({"v83": 1}, "Multi mode"),
+        ({"v82": 0}, "Multi mode"),
+        ({"v66": stored_time(0)}, "not in order"),
+        ({"v68": "32400"}, "unknown format"),
+    ):
+        cloud.pins = {**pins, **change}
+        with pytest.raises(HomeAssistantError, match=f"{message}.*Nothing was changed"):
+            await set_schedule(hass, GRID, VALUES)
+    cloud.pins = pins
+    cloud.online = False
+    with pytest.raises(HomeAssistantError, match="offline. Nothing was changed"):
+        await set_schedule(hass, GRID, VALUES)
+    assert cloud.sent == []
+
+
+async def test_set_schedule_failure_part_way(hass, aioclient_mock):
+    cloud = FakeCloud(aioclient_mock, fixture("connected_3"), fail_after=2)
+    await add_entry(hass)
+    with pytest.raises(HomeAssistantError, match="^The schedule may be part-changed.*HTTP 500$"):
+        await set_schedule(hass, ["00:00", *GRID[2:], "23:00"], VALUES)
+    assert len(cloud.sent) == 2
+    # The entities show what the thermostat now holds.
+    assert hass.states.get("number.rex_lamp_b_period_1_setpoint").state == "20.0"
+
+
+async def test_polling_interval_option(hass, aioclient_mock):
+    mock_cloud(aioclient_mock, fixture("connected_2"))
+    entry = await add_entry(hass)
+    assert entry.runtime_data.update_interval == timedelta(seconds=30)
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(flow["flow_id"], {"poll_interval": 5})
+    result = await hass.config_entries.options.async_configure(flow["flow_id"], {"poll_interval": 60})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.runtime_data.update_interval == timedelta(seconds=60)
+
+
+LAST_REPORTED = "sensor.rex_last_reported"
+
+
+def last_reported(hass):
+    return hass.states.get(LAST_REPORTED).state
+
+
+async def test_last_reported(hass, aioclient_mock, freezer):
+    freezer.move_to("2026-12-22 16:00:10+00:00")
+    cloud = FakeCloud(aioclient_mock, fixture("connected_2"))
+    entry = await add_entry(hass)
+    assert last_reported(hass) == "unknown"
+
+    freezer.tick(60)
+    cloud.pins["v27"] = stored_time(37000)  # minutes slow, which must not matter
+    await entry.runtime_data.async_refresh()
+    assert last_reported(hass) == "2026-12-22T16:01:00+00:00"
+
+    freezer.tick(600)
+    cloud.pins["v0"] = 1.0  # a pin other than the clock can be changed from the app
+    await entry.runtime_data.async_refresh()
+    assert last_reported(hass) == "2026-12-22T16:01:00+00:00"
+
+
+async def test_last_reported_is_restored(hass, aioclient_mock):
+    at = "2026-12-22T15:00:00+00:00"
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(LAST_REPORTED, at),
+                {"native_value": {"__type": "<class 'datetime.datetime'>", "isoformat": at},
+                 "native_unit_of_measurement": None},
+            )
+        ],
+    )
+    mock_cloud(aioclient_mock, fixture("connected_2"))
+    await add_entry(hass)
+    assert last_reported(hass) == at
+
+
+PLUG = "switch.plug"
+
+
+class Automation:
+    """The blueprint, run on a fake clock with a plug and a last reported sensor."""
+
+    def __init__(self, hass, freezer):
+        self.hass, self.freezer = hass, freezer
+        self.alerts = async_mock_service(hass, "test", "alert")
+        self.plug_calls = []
+        self.revives = self.reporting = self.plug_works = True
+
+    async def start(self, plug=PLUG):
+        for action in ("turn_on", "turn_off"):
+            self.hass.services.async_register("switch", action, self._switch)
+        self.hass.states.async_set(PLUG, "on")
+        self._report()
+        path = Path(__file__).parents[1] / "blueprints/automation/microclimate_evo/evo_not_reporting.yaml"
+        blueprint = Blueprint(load_yaml(path), expected_domain="automation", schema=AUTOMATION_BLUEPRINT_SCHEMA)
+        inputs = {"last_reported": LAST_REPORTED, "alert": [{"action": "test.alert", "data": {"text": "{{ message }}"}}]}
+        if plug:
+            inputs["plug"] = plug
+        config = BlueprintInputs(blueprint, {"use_blueprint": {"path": "x", "input": inputs}})
+        config.validate()
+        assert await async_setup_component(self.hass, "automation", {"automation": {"alias": "evo", **config.async_substitute()}})
+        await self.hass.async_block_till_done()
+
+    async def _switch(self, call):
+        assert call.data["entity_id"] == [PLUG]
+        self.plug_calls.append(call.service)
+        if call.service == "turn_off":
+            self.hass.states.async_set(PLUG, "off")
+        elif self.plug_works:
+            self.hass.states.async_set(PLUG, "on")
+            self.reporting = self.revives
+
+    def _report(self):
+        self.hass.states.async_set(LAST_REPORTED, dt_util.utcnow().replace(second=0, microsecond=0).isoformat())
+
+    async def run(self, minutes):
+        for _ in range(minutes * 4):
+            self.freezer.tick(15)
+            if self.reporting:
+                self._report()
+            async_fire_time_changed(self.hass)
+            # async_block_till_done would wait for the script's delays in real time.
+            for _ in range(30):
+                await asyncio.sleep(0)
+
+    def texts(self):
+        return [call.data["text"] for call in self.alerts]
+
+
+@pytest.fixture
+async def automation(hass, freezer):
+    freezer.move_to("2026-12-22 16:00:00+00:00")
+    yield Automation(hass, freezer)
+    await hass.services.async_call("automation", "turn_off", {"entity_id": "automation.evo"}, blocking=True)
+
+
+async def test_blueprint_resets_and_reports_success(automation):
+    await automation.start()
+    await automation.run(60)
+    assert automation.plug_calls == automation.texts() == []
+    automation.reporting = False
+    await automation.run(14)
+    assert automation.plug_calls == []
+    await automation.run(6)
+    assert automation.plug_calls == ["turn_off", "turn_on"]
+    assert len(automation.alerts) == 1 and "reporting again" in automation.texts()[0]
+
+
+async def test_blueprint_limits_resets(automation):
+    await automation.start()
+    automation.reporting = automation.revives = False
+    await automation.run(5 * 60)
+    assert automation.plug_calls == ["turn_off", "turn_on"]
+    assert len(automation.alerts) == 1 and "still not reporting" in automation.texts()[0]
+    await automation.run(2 * 60)
+    assert automation.plug_calls == ["turn_off", "turn_on"] * 2
+
+
+async def test_blueprint_reports_a_plug_that_stays_off(automation):
+    await automation.start()
+    automation.reporting = automation.plug_works = False
+    await automation.run(40)
+    assert automation.plug_calls == ["turn_off"] + ["turn_on"] * 20
+    assert "did not turn back on" in automation.texts()[0]
+
+
+async def test_blueprint_turns_on_a_plug_found_off(hass, automation):
+    await automation.start()
+    hass.states.async_set(PLUG, "off")
+    automation.reporting = False
+    await automation.run(5)
+    assert automation.plug_calls == ["turn_on"]
+    assert "found off" in automation.texts()[0]
+
+
+async def test_blueprint_ignores_a_cloud_outage(hass, automation):
+    await automation.start()
+    old = hass.states.get(LAST_REPORTED).state
+    automation.reporting = False
+    hass.states.async_set(LAST_REPORTED, "unavailable")
+    await automation.run(120)
+    hass.states.async_set(LAST_REPORTED, old)  # the cloud is back before the Evo
+    await automation.run(10)
+    automation.reporting = True
+    await automation.run(30)
+    assert automation.plug_calls == automation.texts() == []
+
+
+async def test_blueprint_without_a_plug(automation):
+    await automation.start(plug=None)
+    automation.reporting = False
+    await automation.run(60)
+    assert automation.plug_calls == []
+    assert len(automation.alerts) == 1 and "last reported at" in automation.texts()[0]
+
+
+async def test_blueprint_turns_the_plug_on_after_a_restart_midway(hass, automation):
+    hass.set_state(CoreState.starting)
+    await automation.start()
+    hass.states.async_set(PLUG, "off")
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await automation.run(1)
+    assert automation.plug_calls == ["turn_on"]
 
 
 @pytest.mark.parametrize(

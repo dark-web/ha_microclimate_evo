@@ -1,0 +1,19 @@
+set_schedule:
+  target:
+    entity:
+      integration: microclimate_evo
+      domain: sensor
+      device_class: temperature
+  fields:
+    periods:
+      required: true
+      example: '[{"time": "00:00", "temperature": 24}, {"time": "03:00", "temperature": 23}, ...]'
+      selector:
+        object:
+    ramp:
+      selector:
+        number:
+          min: 0
+          max: 180
+          unit_of_measurement: min
+          mode: box

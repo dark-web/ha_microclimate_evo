@@ -3,8 +3,9 @@
 A custom integration for Microclimate Evo reptile thermostats that connect to
 Microclimate's Blynk cloud. Each thermostat is one device.
 
-**Status: early.** It reads the thermostat, can change the 8 schedule setpoints of each heating
-channel, and can switch the on/off channel. These writes have only been tested against a fake cloud.
+**Status: early.** It reads the thermostat, can change the 8 schedule periods and ramp time of each
+heating channel, and can switch the on/off channel. Setpoint changes have worked on a real thermostat.
+Changes to period times and ramp time have only been tested against a fake cloud.
 It is not made or supported by Microclimate.
 
 ## Install
@@ -22,24 +23,78 @@ Anyone who has the token can control the heating. Do not post it in an issue.
 
 | Entity | For | Writable |
 |---|---|---|
-| Temperature, current setpoint, power, ramp time, low and high alarm limits, mode, control, output type | each heating channel | no |
+| Temperature, current setpoint, power, low and high alarm limits, mode, control, output type | each heating channel | no |
 | Period 1 to 8 setpoint, with the period's time in the `time` attribute | each heating channel | yes, 5 to 40 °C |
+| Period 1 to 8 time | each heating channel | yes, to the minute |
+| Ramp time | each heating channel | yes, 0 to 180 minutes |
 | State, temperature, low and high alarm limits, mode, control, output type, on time, off time, periodic interval and duration | the on/off channel | no |
 | Switch | the on/off channel | yes, in constant or day and night mode with fixed control |
 | Cloud connection | the thermostat | no |
+| Last reported | the thermostat | no |
 | Raw v*N* (disabled by default) | every Blynk pin | no |
 
 - Entities are named after the channel names set in the Microclimate app when they are first added.
 - The thermostat reaches a period's setpoint **at** the period's time. With a 120-minute ramp, a 09:00 period starts to ramp at 07:00.
 - Period times are not the same on every thermostat. Check the `time` attribute before you copy a schedule to it.
-- The setpoints are only available in Multi mode with heating or cooling control, and nothing is written in any other setup. In fixed control the same values are an output percentage, not a temperature.
+- The setpoints, period times and ramp time are only available in Multi mode with heating or cooling control, and nothing is written in any other setup. In fixed control the setpoints are an output percentage, not a temperature.
+- A period's time must stay between the times of the periods either side of it. To move several, start with the first if they move earlier, or the last if they move later. The **Set schedule** action does this for you.
+- The 0 to 180 minute limit on the ramp time is this integration's. The thermostat's own range is not known.
 - Switching a channel to Multi in the app can put its times in order, so a period's number can change. Go by the `time` attribute.
 - The switch is unavailable in multi, periodic and seasonal mode, and in heating or cooling control. It has not been tested there.
 - In day and night mode, the thermostat's own on and off times may switch the output again after you use the switch.
 - The on and off times are only shown while the on/off channel is in day and night or periodic mode. In periodic mode they are the start and finish.
 - The periodic interval is the value the Microclimate app shows, which it keeps in v55. The channel's own pin for it seems to be v115, and it is not known which one the thermostat uses.
-- A setpoint is sent only if it differs and the thermostat is online. It is then read back from the cloud, which shows it was stored but not that the thermostat applied it.
+- A value is sent only if it differs and the thermostat is online. It is then read back from the cloud, which shows it was stored but not that the thermostat applied it.
 - Setpoints are left out if the thermostat is set to °F.
+
+## Set a whole schedule
+
+`microclimate_evo.set_schedule` sets all 8 periods of a heating channel, and the ramp time if you
+give it. Choose the channel's **current setpoint** sensor. Put the times in quotes, in order.
+
+```yaml
+action: microclimate_evo.set_schedule
+target:
+  entity_id: sensor.rex_lamp_a_current_setpoint
+data:
+  ramp: 120
+  periods:
+    - {time: "00:00", temperature: 24}
+    - {time: "03:00", temperature: 23}
+    - {time: "06:00", temperature: 24}
+    - {time: "09:00", temperature: 26}
+    - {time: "12:00", temperature: 29}
+    - {time: "15:00", temperature: 31}
+    - {time: "18:00", temperature: 29}
+    - {time: "21:00", temperature: 26}
+```
+
+Each value is sent and read back on its own, so it takes several seconds. If it fails part way, the
+error says that the schedule may be part-changed.
+
+## Polling
+
+The thermostat is read every 30 seconds. To change this, choose **Configure** on the integration's
+page and enter 15 to 300 seconds. Each reading is two requests, and Blynk
+[counts requests](https://docs.blynk.io/en/message-usage) towards the quota of the account, which is
+Microclimate's, so do not poll more often than you need.
+
+## Know when a thermostat stops
+
+Blynk keeps the last value of every pin, so a crashed thermostat's readings still look normal.
+**Last reported** is when its clock was last seen to move, to the minute. If the cloud itself cannot
+be reached, the entity is unavailable instead. How a crashed Evo behaves has not been seen, so this is
+an inference from how its clock pin moves.
+
+[![Import blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdark-web%2Fha_microclimate_evo%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fmicroclimate_evo%2Fevo_not_reporting.yaml)
+
+This blueprint alerts you after 15 minutes of silence. If you give it the smart plug that powers the
+Evo, it first turns the power off for 10 seconds, then tells you whether the Evo came back. It resets
+at most once every 6 hours by default, because a reset interrupts the heating.
+
+- It treats the plug as always on, and turns it on if it finds it off for 2 minutes. Disable the automation before you switch the plug off yourself.
+- An outage that stops only the Evo's Wi-Fi looks the same as a crash.
+- It is not a safety device. Use a separate over-temperature cut-out.
 
 The Evo Connected Pro is untested, and its humidity sensor only shows as a raw pin.
 
@@ -48,7 +103,9 @@ The Evo Connected Pro is untested, and its humidity sensor only shows as a raw p
 The integration includes a dashboard card that draws a heating channel's 8 periods and ramps across 24 hours.
 It loads by itself, so there is nothing else to install. After an update, reload the page or reopen the app if the card is missing.
 
-1. Edit a dashboard, choose **Add card** and search for **Evo schedule**.
+<img src="docs/schedule-card.png" width="500" alt="The schedule card with one point being moved">
+
+1. Edit a dashboard, add a card, open the **By card** tab and choose **Evo schedule**.
 2. Choose the channel's **current setpoint** sensor. Use one card for each heating channel.
 
 Drag a point to change its time and temperature. To set exact values, or the ramp, tap a point and use the boxes below the graph.
