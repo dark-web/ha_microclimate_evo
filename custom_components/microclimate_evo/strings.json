@@ -1,0 +1,28 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add an Evo thermostat",
+        "data": {"name": "Name", "model": "Model", "token": "Device token"},
+        "data_description": {"token": "The Blynk token for this thermostat. Anyone who has it can control the heating, so keep it private."}
+      },
+      "reauth_confirm": {
+        "title": "Enter a new token",
+        "description": "The token for {name} is no longer accepted.",
+        "data": {"token": "Device token"}
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach Microclimate's cloud. Try again later.",
+      "invalid_auth": "This token was not recognised."
+    },
+    "abort": {
+      "already_configured": "This thermostat is already set up.",
+      "reauth_successful": "The token was updated."
+    }
+  },
+  "entity": {
+    "binary_sensor": {"online": {"name": "Cloud connection"}},
+    "sensor": {"raw_pin": {"name": "Raw {pin}"}}
+  }
+}
