@@ -291,3 +291,17 @@ async def test_pro_humidity_is_not_shown_as_temperature(hass, aioclient_mock):
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert hass.states.get("sensor.rex_light_temperature") is None
+
+
+async def test_periodic(hass, aioclient_mock):
+    pins = {**fixture("connected_2"), "v55": 45, "v116": 7}
+    mock_cloud(aioclient_mock, {**pins, "v113": 3})
+    entry = await add_entry(hass)
+    names = ("on_time", "off_time", "periodic_interval", "periodic_duration")
+    states = lambda: [hass.states.get(f"sensor.rex_light_{name}").state for name in names]
+    assert states()[:2] == ["07:00", "18:30"]
+    assert [float(value) for value in states()[2:]] == [45, 7]
+
+    mock_cloud(aioclient_mock, {**pins, "v113": 0})
+    await entry.runtime_data.async_refresh()
+    assert states() == ["unknown"] * 4

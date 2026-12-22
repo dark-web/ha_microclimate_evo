@@ -95,6 +95,12 @@
           "on_off": "On/off",
           "dimming": "Dimming"
         }
+      },
+      "periodic_interval": {
+        "name": "{channel} periodic interval"
+      },
+      "periodic_duration": {
+        "name": "{channel} periodic duration"
       }
     }
   }

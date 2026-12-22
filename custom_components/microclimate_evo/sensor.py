@@ -30,7 +30,10 @@ from .pins import (
     CONTROLS,
     HEAT_CHANNELS,
     MODE_DAY_NIGHT,
+    MODE_PERIODIC,
     MODES,
+    PERIODIC_DURATION_PIN,
+    PERIODIC_INTERVAL_PIN,
     SWITCHED_CHANNEL,
     SWITCHED_TEMPERATURE_PIN,
     TYPES,
@@ -47,7 +50,7 @@ class EvoSensorDescription(SensorEntityDescription):
     pin: str
     convert: Callable[[Any], float | str | None]
     channel: Channel
-    only_in_mode: int | None = None
+    only_in_modes: tuple[int, ...] = ()
 
 
 def _time_text(value: Any) -> str | None:
@@ -112,9 +115,16 @@ def _descriptions(pins: dict[str, Any], model: str) -> list[EvoSensorDescription
             add_alarms(SWITCHED_CHANNEL)
         add_setup(SWITCHED_CHANNEL)
         add("on_time", SWITCHED_CHANNEL.period_time_pin(0), _time_text, SWITCHED_CHANNEL,
-            only_in_mode=MODE_DAY_NIGHT, entity_category=EntityCategory.DIAGNOSTIC)
+            only_in_modes=(MODE_DAY_NIGHT, MODE_PERIODIC), entity_category=EntityCategory.DIAGNOSTIC)
         add("off_time", SWITCHED_CHANNEL.period_time_pin(1), _time_text, SWITCHED_CHANNEL,
-            only_in_mode=MODE_DAY_NIGHT, entity_category=EntityCategory.DIAGNOSTIC)
+            only_in_modes=(MODE_DAY_NIGHT, MODE_PERIODIC), entity_category=EntityCategory.DIAGNOSTIC)
+        for key, pin, time_unit in (
+            ("periodic_interval", PERIODIC_INTERVAL_PIN, UnitOfTime.MINUTES),
+            ("periodic_duration", PERIODIC_DURATION_PIN, UnitOfTime.SECONDS),
+        ):
+            add(key, pin, number, SWITCHED_CHANNEL, only_in_modes=(MODE_PERIODIC,),
+                device_class=SensorDeviceClass.DURATION, native_unit_of_measurement=time_unit,
+                suggested_display_precision=0, entity_category=EntityCategory.DIAGNOSTIC)
     return found
 
 
@@ -129,7 +139,7 @@ class EvoSensor(EvoEntity, SensorEntity):
     @property
     def native_value(self) -> float | str | None:
         description, pins = self.entity_description, self.coordinator.data.pins
-        if description.only_in_mode not in (None, pins.get(description.channel.mode_pin)):
+        if description.only_in_modes and pins.get(description.channel.mode_pin) not in description.only_in_modes:
             return None
         return description.convert(pins.get(description.pin))
 

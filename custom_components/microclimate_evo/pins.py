@@ -25,6 +25,7 @@ PERIODS = 8
 MODES = {0: "constant", 1: "day_night", 2: "multi", 3: "periodic", 4: "seasonal"}
 MODE_DAY_NIGHT = 1
 MODE_MULTI = 2
+MODE_PERIODIC = 3
 CONTROLS = {0: "fixed", 1: "heating", 2: "cooling"}
 TEMPERATURE_CONTROLS = (1, 2)
 # The value for pulse has not been seen.
@@ -95,6 +96,11 @@ SWITCHED_CHANNEL = Channel(3, "v18", 90)
 # The output level. v10 looks like a state but shows the setpoint in heating and cooling.
 SWITCHED_OUTPUT_PIN = "v6"
 SWITCHED_TEMPERATURE_PIN = "v2"
+# Periodic timing. The app shows and sets the interval in channel 1's block (v55),
+# not in v115 where the layout puts it. Seen on a Connected 2 only, and which of
+# the two the thermostat obeys is not known, so do not write either.
+PERIODIC_INTERVAL_PIN = "v55"
+PERIODIC_DURATION_PIN = "v116"
 UNIT_PINS = ("v8", "v9")
 
 
