@@ -311,8 +311,9 @@ async def switch(hass, action):
     await hass.services.async_call("switch", action, {"entity_id": "switch.rex_light"}, blocking=True)
 
 
-async def test_switch(hass, aioclient_mock):
-    pins = fixture("connected_2")
+@pytest.mark.parametrize("mode", [0, 1])
+async def test_switch(hass, aioclient_mock, mode):
+    pins = {**fixture("connected_2"), "v113": mode}
     mock_cloud(aioclient_mock, pins)
     await add_entry(hass)
     assert hass.states.get("switch.rex_light").state == "on"
@@ -323,7 +324,7 @@ async def test_switch(hass, aioclient_mock):
 
     async def store(pin, value):
         sent.append((pin, value))
-        mock_cloud(aioclient_mock, {**pins, pin: float(value)})
+        mock_cloud(aioclient_mock, {**pins, pin: float(value), "v6": 100.0 if value else 0.0})
 
     hass.config_entries.async_entries(DOMAIN)[0].runtime_data.client.async_set_pin = store
     await switch(hass, "turn_off")
@@ -333,13 +334,13 @@ async def test_switch(hass, aioclient_mock):
     assert sent == [("v93", 0), ("v93", 25)]
 
 
-@pytest.mark.parametrize("change", [{"v113": 1}, {"v113": 2}, {"v112": 1}, {"v114": 1}, {"v114": None}])
+@pytest.mark.parametrize("change", [{"v113": 2}, {"v113": 3}, {"v113": 4}, {"v112": 1}, {"v114": 1}, {"v114": None}])
 async def test_switch_refuses_other_settings(hass, aioclient_mock, change):
     pins = fixture("connected_2")
     mock_cloud(aioclient_mock, pins)
     entry = await add_entry(hass)
     mock_cloud(aioclient_mock, {**pins, **change})
-    with pytest.raises(HomeAssistantError, match="constant mode"):
+    with pytest.raises(HomeAssistantError, match="constant or day and night"):
         await switch(hass, "turn_off")
     assert updates(aioclient_mock) == []
     await entry.runtime_data.async_refresh()
@@ -360,3 +361,18 @@ async def test_heating_channel_pulse_and_fixed(hass, aioclient_mock, change, out
     assert hass.states.get("sensor.rex_lamp_a_output_type").state == output_type
     assert hass.states.get("sensor.rex_lamp_a_current_setpoint").state == setpoint
     assert hass.states.get("number.rex_lamp_a_period_2_setpoint").state == number_state
+
+
+async def test_switch_off_a_light_the_schedule_turned_on(hass, aioclient_mock, monkeypatch, caplog):
+    """The light can be on while v93 is 0, so 0 still has to be sent."""
+    monkeypatch.setattr("custom_components.microclimate_evo.coordinator.READ_BACK_DELAY", 0)
+    pins = fixture("connected_3")
+    assert (pins["v93"], pins["v6"]) == (0, 100)
+    mock_cloud(aioclient_mock, pins)
+    await add_entry(hass)
+    assert hass.states.get("switch.rex_light").state == "on"
+    aioclient_mock.get(f"{BASE_URL}/update", text="")
+    await switch(hass, "turn_off")
+    assert updates(aioclient_mock) == [{"token": TOKEN, "v93": "0"}]
+    assert hass.states.get("switch.rex_light").state == "on"  # the output did not follow in this test
+    assert "has not acted on it yet" in caplog.text

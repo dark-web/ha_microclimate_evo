@@ -23,6 +23,7 @@ PERIODS = 8
 
 # Read back after changing each setting in the app on a Connected 2.
 MODES = {0: "constant", 1: "day_night", 2: "multi", 3: "periodic", 4: "seasonal"}
+MODE_CONSTANT = 0
 MODE_DAY_NIGHT = 1
 MODE_MULTI = 2
 MODE_PERIODIC = 3
@@ -97,8 +98,8 @@ SWITCHED_CHANNEL = Channel(3, "v18", 90)
 # The output level. v10 looks like a state but shows the setpoint in heating and cooling.
 SWITCHED_OUTPUT_PIN = "v6"
 SWITCHED_TEMPERATURE_PIN = "v2"
-# Switches the output, but only with the settings can_switch() checks for. In day
-# and night mode the output follows the times instead.
+# Switches the output with the settings can_switch() checks for. In day and night
+# mode this is not the state: the times can turn the light on while it reads 0.
 SWITCH_PIN = "v93"
 SWITCH_ON = 25
 SWITCH_OFF = 0
@@ -111,9 +112,17 @@ UNIT_PINS = ("v8", "v9")
 
 
 def can_switch(pins: dict[str, Any]) -> bool:
-    """Constant mode, fixed control and on/off type: the setup it was tested in."""
+    """The setups it was tested in: constant or day and night, fixed, on/off."""
     channel = SWITCHED_CHANNEL
-    return all(pins.get(pin) == 0 for pin in (channel.mode_pin, channel.control_pin, channel.type_pin))
+    return pins.get(channel.mode_pin) in (MODE_CONSTANT, MODE_DAY_NIGHT) and all(
+        pins.get(pin) == 0 for pin in (channel.control_pin, channel.type_pin)
+    )
+
+
+def switched_on(pins: dict[str, Any]) -> bool | None:
+    """Whether the on/off channel's output is on."""
+    level = number(pins.get(SWITCHED_OUTPUT_PIN))
+    return None if level is None else level > 0
 
 
 def number(value: Any) -> float | None:

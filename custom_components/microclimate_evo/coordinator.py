@@ -14,7 +14,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .api import EvoAuthError, EvoClient, EvoError
 from .const import DOMAIN, READ_BACK_DELAY, READ_BACK_TRIES, SCAN_INTERVAL
-from .pins import SWITCH_OFF, SWITCH_ON, SWITCH_PIN, HeatChannel, can_switch
+from .pins import SWITCH_OFF, SWITCH_ON, SWITCH_PIN, HeatChannel, can_switch, switched_on
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -52,17 +52,28 @@ class EvoCoordinator(DataUpdateCoordinator[EvoData]):
             SWITCH_PIN,
             SWITCH_ON if on else SWITCH_OFF,
             can_switch,
-            "The channel can only be switched in constant mode with fixed control, so nothing was changed",
+            "The channel can only be switched in constant or day and night mode with fixed control, "
+            "so nothing was changed",
+            applied=lambda pins: switched_on(pins) is on,
         )
 
     async def _async_write(
-        self, pin: str, value: float, allowed: Callable[[dict[str, Any]], bool], refusal: str
+        self,
+        pin: str,
+        value: float,
+        allowed: Callable[[dict[str, Any]], bool],
+        refusal: str,
+        applied: Callable[[dict[str, Any]], bool] = lambda pins: True,
     ) -> None:
         """Write one pin if the channel's settings allow it, then read it back.
 
         The settings are read just before the write. The read-back shows that the
-        cloud holds the value, not that the thermostat has applied it.
+        cloud holds the value. Only `applied` can show that the thermostat acted.
         """
+
+        def stored(pins: dict[str, Any]) -> bool:
+            return pins.get(pin) == value
+
         async with self._write_lock:
             try:
                 data = await self._async_read()
@@ -70,15 +81,17 @@ class EvoCoordinator(DataUpdateCoordinator[EvoData]):
                     raise HomeAssistantError("The thermostat is offline, so nothing was changed")
                 if not allowed(data.pins):
                     raise HomeAssistantError(refusal)
-                if data.pins.get(pin) != value:
+                if not (stored(data.pins) and applied(data.pins)):
                     await self.client.async_set_pin(pin, value)
                     for _ in range(READ_BACK_TRIES):
                         data = await self._async_read()
-                        if data.pins.get(pin) == value:
+                        if stored(data.pins) and applied(data.pins):
                             break
                         await asyncio.sleep(READ_BACK_DELAY)
                     else:
-                        raise HomeAssistantError("The cloud did not keep the new value")
+                        if not stored(data.pins):
+                            raise HomeAssistantError("The cloud did not keep the new value")
+                        _LOGGER.warning("The cloud has the new value, but the thermostat has not acted on it yet")
             except EvoError as err:
                 raise HomeAssistantError(str(err)) from err
             self.async_set_updated_data(data)
