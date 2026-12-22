@@ -152,5 +152,16 @@ def clock_time(value: Any) -> time | None:
         return None
 
 
+def with_clock_time(value: Any, new: time) -> str | None:
+    """Put a new time into a period's stored value, which holds it twice, and keep the rest."""
+    if clock_time(value) is None:
+        return None
+    first, second, *rest = [*value.split("\0"), None]
+    if first != second:
+        return None
+    seconds = str(new.hour * 3600 + new.minute * 60)
+    return "\0".join([seconds, seconds, *rest[:-1]])
+
+
 def is_celsius(pins: dict[str, Any]) -> bool:
     return not any(str(pins.get(pin, "")).strip().endswith("F") for pin in UNIT_PINS)

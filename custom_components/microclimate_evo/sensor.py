@@ -104,9 +104,6 @@ def _descriptions(pins: dict[str, Any], model: str) -> list[EvoSensorDescription
         add("setpoint", channel.setpoint_pin, setpoint, channel, **temperature)
         add("power", channel.power_pin, number, channel, state_class=SensorStateClass.MEASUREMENT,
             native_unit_of_measurement=PERCENTAGE, suggested_display_precision=0)
-        add("ramp", channel.ramp_pin, number, channel, device_class=SensorDeviceClass.DURATION,
-            native_unit_of_measurement=UnitOfTime.MINUTES, suggested_display_precision=0,
-            entity_category=EntityCategory.DIAGNOSTIC)
         add_alarms(channel)
         add_setup(channel, HEAT_TYPES)
 

@@ -41,6 +41,9 @@
     "number": {
       "period_setpoint": {
         "name": "{channel} period {period} setpoint"
+      },
+      "ramp": {
+        "name": "{channel} ramp time"
       }
     },
     "sensor": {
@@ -52,9 +55,6 @@
       },
       "power": {
         "name": "{channel} power"
-      },
-      "ramp": {
-        "name": "{channel} ramp time"
       },
       "mode": {
         "name": "{channel} mode",
@@ -107,6 +107,27 @@
     "switch": {
       "switched_channel": {
         "name": "{channel}"
+      }
+    },
+    "time": {
+      "period_time": {
+        "name": "{channel} period {period} time"
+      }
+    }
+  },
+  "services": {
+    "set_schedule": {
+      "name": "Set schedule",
+      "description": "Sets all 8 period times and temperatures of a heating channel. Choose the channel's current setpoint sensor. The channel must be in Multi mode with heating or cooling control.",
+      "fields": {
+        "periods": {
+          "name": "Periods",
+          "description": "A list of 8 periods in time order, each with a time and a temperature in °C."
+        },
+        "ramp": {
+          "name": "Ramp time",
+          "description": "How long before each period the temperature starts to change. Left as it is if not given."
+        }
       }
     }
   }
