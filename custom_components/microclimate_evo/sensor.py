@@ -84,6 +84,12 @@ def _descriptions(pins: dict[str, Any], model: str) -> list[EvoSensorDescription
         add("mode", channel.mode_pin, _mode, channel, device_class=SensorDeviceClass.ENUM,
             options=list(MODES.values()), entity_category=EntityCategory.DIAGNOSTIC)
 
+    def add_alarms(channel: Channel) -> None:
+        for key, pin in (("low_alarm", channel.low_alarm_pin), ("high_alarm", channel.high_alarm_pin)):
+            add(key, pin, number, channel, device_class=SensorDeviceClass.TEMPERATURE,
+                native_unit_of_measurement=unit, suggested_display_precision=1,
+                entity_category=EntityCategory.DIAGNOSTIC)
+
     for channel in HEAT_CHANNELS:
         if not channel.in_use(pins):
             continue
@@ -94,15 +100,13 @@ def _descriptions(pins: dict[str, Any], model: str) -> list[EvoSensorDescription
         add("ramp", channel.ramp_pin, number, channel, device_class=SensorDeviceClass.DURATION,
             native_unit_of_measurement=UnitOfTime.MINUTES, suggested_display_precision=0,
             entity_category=EntityCategory.DIAGNOSTIC)
-        for key, pin in (("low_alarm", channel.low_alarm_pin), ("high_alarm", channel.high_alarm_pin)):
-            add(key, pin, number, channel, device_class=SensorDeviceClass.TEMPERATURE,
-                native_unit_of_measurement=unit, suggested_display_precision=1,
-                entity_category=EntityCategory.DIAGNOSTIC)
+        add_alarms(channel)
         add_mode(channel)
 
     if SWITCHED_CHANNEL.in_use(pins):
         if model != "connected_pro":  # The Pro has a humidity sensor here.
             add("temperature", SWITCHED_TEMPERATURE_PIN, number, SWITCHED_CHANNEL, **temperature)
+            add_alarms(SWITCHED_CHANNEL)
         add_mode(SWITCHED_CHANNEL)
         add("on_time", SWITCHED_CHANNEL.period_time_pin(0), _time_text, SWITCHED_CHANNEL,
             only_in_mode=MODE_DAY_NIGHT, entity_category=EntityCategory.DIAGNOSTIC)

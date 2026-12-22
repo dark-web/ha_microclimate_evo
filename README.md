@@ -24,7 +24,7 @@ Anyone who has the token can control the heating. Do not post it in an issue.
 |---|---|---|
 | Temperature, current setpoint, power, ramp time, low and high alarm limits, mode | each heating channel | no |
 | Period 1 to 8 setpoint, with the period's time in the `time` attribute | each heating channel | yes, 5 to 40 °C |
-| State, temperature, mode, on time, off time | the on/off channel | no |
+| State, temperature, low and high alarm limits, mode, on time, off time | the on/off channel | no |
 | Cloud connection | the thermostat | no |
 | Raw v*N* (disabled by default) | every Blynk pin | no |
 

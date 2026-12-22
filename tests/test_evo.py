@@ -155,6 +155,7 @@ async def test_two_heating_channels(hass, aioclient_mock):
     assert state("sensor.rex_lamp_a_mode") == "multi"
     alarms = [float(state(f"sensor.rex_lamp_{c}_{a}_alarm")) for c in "ab" for a in ("low", "high")]
     assert alarms == [14, 38, 17, 35]
+    assert float(state("sensor.rex_light_high_alarm")) == 32
     assert state("binary_sensor.rex_light") == "on"
     assert state("sensor.rex_light_mode") == "day_night"
     assert (state("sensor.rex_light_on_time"), state("sensor.rex_light_off_time")) == ("06:39", "17:43")
@@ -259,6 +260,7 @@ async def test_light_times_only_in_day_night_mode(hass, aioclient_mock):
     mock_cloud(aioclient_mock, fixture("connected_2"))
     await add_entry(hass)
     assert hass.states.get("sensor.rex_light_mode").state == "constant"
+    assert float(hass.states.get("sensor.rex_light_low_alarm").state) == 15
     assert hass.states.get("sensor.rex_light_on_time").state == "unknown"
 
 
