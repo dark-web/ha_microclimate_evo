@@ -24,19 +24,19 @@ Anyone who has the token can control the heating. Do not post it in an issue.
 |---|---|---|
 | Temperature, current setpoint, power, ramp time, mode | each heating channel | no |
 | Period 1 to 8 setpoint, with the period's time in the `time` attribute | each heating channel | yes, 5 to 40 °C |
-| State, mode, on time, off time | the on/off channel | no |
-| Probe 3 temperature | models with a third probe | no |
+| State, temperature, mode, on time, off time | the on/off channel | no |
 | Cloud connection | the thermostat | no |
 | Raw v*N* (disabled by default) | every Blynk pin | no |
 
 - Entities are named after the channel names set in the Microclimate app when they are first added.
 - The thermostat reaches a period's setpoint **at** the period's time. With a 120-minute ramp, a 09:00 period starts to ramp at 07:00.
 - Period times are not the same on every thermostat. Check the `time` attribute before you copy a schedule to it.
-- The on and off times apply when the on/off channel is in day and night mode.
+- The setpoints are only available while the channel is heating in Multi mode, and nothing is written in any other setup. In fixed control the same values are an output percentage, not a temperature.
+- The on and off times are only shown while the on/off channel is in day and night mode.
 - A setpoint is sent only if it differs and the thermostat is online. It is then read back from the cloud, which shows it was stored but not that the thermostat applied it.
 - Setpoints are left out if the thermostat is set to °F.
 
-The Evo Connected Pro is untested, and its humidity channel only shows as raw pins.
+The Evo Connected Pro is untested, and its humidity sensor only shows as a raw pin.
 
 ## Help identify the pins
 

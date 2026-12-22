@@ -13,6 +13,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .api import EvoAuthError, EvoClient, EvoError
 from .const import DOMAIN, READ_BACK_DELAY, READ_BACK_TRIES, SCAN_INTERVAL
+from .pins import HeatChannel
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,17 +36,22 @@ class EvoCoordinator(DataUpdateCoordinator[EvoData]):
         self.client = client
         self._write_lock = asyncio.Lock()
 
-    async def async_set_pin(self, pin: str, value: float) -> None:
-        """Write one pin, then read it back from the cloud.
+    async def async_set_setpoint(self, channel: HeatChannel, index: int, value: float) -> None:
+        """Write one schedule setpoint, then read it back from the cloud.
 
         This shows that the cloud holds the value. It does not prove that the
         thermostat has applied it.
         """
+        pin = channel.period_value_pin(index)
         async with self._write_lock:
             try:
                 data = await self._async_read()
                 if not data.online:
                     raise HomeAssistantError("The thermostat is offline, so nothing was changed")
+                if not channel.plain_heating_schedule(data.pins):
+                    raise HomeAssistantError(
+                        "Setpoints can only be changed while the channel is heating in Multi mode, so nothing was changed"
+                    )
                 if data.pins.get(pin) != value:
                     await self.client.async_set_pin(pin, value)
                     for _ in range(READ_BACK_TRIES):

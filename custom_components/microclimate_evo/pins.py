@@ -5,6 +5,11 @@ checked against the setpoints and light changes the thermostats made. Only
 pins whose meaning was checked that way are listed. The rest stay available as
 raw sensors.
 
+What a value means depends on the channel's settings. In fixed control the
+Evo manual says a dimming channel outputs a set percentage with no temperature
+control, so writing a temperature there would set a heater's power. That is
+why setpoints may only be written while plain_heating_schedule() is true.
+
 Each channel has a block of 30 pins laid out the same way: v30 for channel 1,
 v60 for channel 2 and v90 for channel 3, which only switches on and off. The Connected 2 has channels 1 and 3.
 """
@@ -16,6 +21,8 @@ from typing import Any
 
 PERIODS = 8
 MODES = {0: "constant", 1: "day_night", 2: "multi"}
+MODE_DAY_NIGHT = 1
+MODE_MULTI = 2
 
 
 @dataclass(frozen=True)
@@ -37,6 +44,19 @@ class Channel:
     @property
     def mode_pin(self) -> str:
         return f"v{self.base + 23}"
+
+    @property
+    def type_pins(self) -> tuple[str, str]:
+        """Output type and control type, in an order that is not known.
+
+        Both read 1 on every channel seen heating to a setpoint, and 0 on every
+        channel that switches a light.
+        """
+        return f"v{self.base + 22}", f"v{self.base + 24}"
+
+    def plain_heating_schedule(self, pins: dict[str, Any]) -> bool:
+        """Whether all 8 values are in use and are temperatures."""
+        return pins.get(self.mode_pin) == MODE_MULTI and all(pins.get(pin) == 1 for pin in self.type_pins)
 
     def name(self, pins: dict[str, Any]) -> str:
         name = pins.get(self.name_pin)
@@ -60,7 +80,7 @@ HEAT_CHANNELS = (
 )
 SWITCHED_CHANNEL = Channel(3, "v18", 90)
 SWITCHED_STATE_PIN = "v10"
-PROBE_3_PIN = "v2"
+SWITCHED_TEMPERATURE_PIN = "v2"
 UNIT_PINS = ("v8", "v9")
 
 

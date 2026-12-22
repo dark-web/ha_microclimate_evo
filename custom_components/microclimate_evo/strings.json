@@ -64,9 +64,6 @@
           "multi": "Multi"
         }
       },
-      "probe_3": {
-        "name": "Probe 3 temperature"
-      },
       "on_time": {
         "name": "{channel} on time"
       },

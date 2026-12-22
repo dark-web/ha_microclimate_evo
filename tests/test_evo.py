@@ -150,7 +150,7 @@ async def test_two_heating_channels(hass, aioclient_mock):
     assert state("sensor.rex_lamp_a_current_setpoint") == "25.4"
     assert state("sensor.rex_lamp_b_current_setpoint") == "26.3"
     assert float(state("sensor.rex_lamp_b_power")) == pytest.approx(32.94, abs=0.01)
-    assert float(state("sensor.rex_probe_3_temperature")) == pytest.approx(23.96, abs=0.01)
+    assert float(state("sensor.rex_light_temperature")) == pytest.approx(23.96, abs=0.01)
     assert float(state("sensor.rex_lamp_a_ramp_time")) == 120
     assert state("sensor.rex_lamp_a_mode") == "multi"
     assert state("binary_sensor.rex_light") == "on"
@@ -165,7 +165,7 @@ async def test_one_heating_channel(hass, aioclient_mock):
     mock_cloud(aioclient_mock, fixture("connect"))
     await add_entry(hass)
     assert len(number_states(hass)) == 8
-    assert hass.states.get("sensor.rex_probe_3_temperature") is None
+    assert hass.states.get("sensor.rex_light_temperature") is None
 
 
 async def test_two_channel_model_with_irregular_times(hass, aioclient_mock):
@@ -234,3 +234,36 @@ async def test_write_failures(hass, aioclient_mock, monkeypatch):
     with pytest.raises(HomeAssistantError, match="offline"):
         await set_setpoint(hass, 26.4)
     assert updates(aioclient_mock) == []
+
+
+@pytest.mark.parametrize("change", [{"v83": 0}, {"v83": 1}, {"v83": 3}, {"v82": 0}, {"v84": 0}, {"v84": 2}])
+async def test_no_setpoint_write_unless_heating_in_multi_mode(hass, aioclient_mock, change):
+    pins = fixture("connected_3")
+    mock_cloud(aioclient_mock, pins)
+    entry = await add_entry(hass)
+
+    # The channel changed after the last poll: the write itself has to notice.
+    mock_cloud(aioclient_mock, {**pins, **change})
+    with pytest.raises(HomeAssistantError, match="Multi mode"):
+        await set_setpoint(hass, 26.4)
+    assert updates(aioclient_mock) == []
+
+    await entry.runtime_data.async_refresh()
+    assert hass.states.get("number.rex_lamp_b_period_4_setpoint").state == "unavailable"
+    assert hass.states.get("number.rex_lamp_a_period_4_setpoint").state == "25.0"
+
+
+async def test_light_times_only_in_day_night_mode(hass, aioclient_mock):
+    mock_cloud(aioclient_mock, fixture("connected_2"))
+    await add_entry(hass)
+    assert hass.states.get("sensor.rex_light_mode").state == "constant"
+    assert hass.states.get("sensor.rex_light_on_time").state == "unknown"
+
+
+async def test_pro_humidity_is_not_shown_as_temperature(hass, aioclient_mock):
+    mock_cloud(aioclient_mock, fixture("connected_3"))
+    entry = MockConfigEntry(domain=DOMAIN, title="Rex", data={"model": "connected_pro", "token": TOKEN})
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.rex_light_temperature") is None

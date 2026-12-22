@@ -30,12 +30,18 @@ class PeriodSetpoint(EvoEntity, NumberEntity):
 
     def __init__(self, coordinator: EvoCoordinator, channel: HeatChannel, index: int) -> None:
         super().__init__(coordinator, f"channel_{channel.number}_period_{index + 1}_setpoint")
+        self._channel = channel
+        self._index = index
         self._pin = channel.period_value_pin(index)
         self._time_pin = channel.period_time_pin(index)
         self._attr_translation_placeholders = {
             "channel": channel.name(coordinator.data.pins),
             "period": str(index + 1),
         }
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._channel.plain_heating_schedule(self.coordinator.data.pins)
 
     @property
     def native_value(self) -> float | None:
@@ -47,7 +53,7 @@ class PeriodSetpoint(EvoEntity, NumberEntity):
         return {"time": at.isoformat("minutes") if at else None}
 
     async def async_set_native_value(self, value: float) -> None:
-        await self.coordinator.async_set_pin(self._pin, round(value, 1))
+        await self.coordinator.async_set_setpoint(self._channel, self._index, round(value, 1))
 
 
 async def async_setup_entry(

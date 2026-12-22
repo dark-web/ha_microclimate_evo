@@ -14,6 +14,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
+    CONF_MODEL,
     MAX_LENGTH_STATE_STATE,
     PERCENTAGE,
     EntityCategory,
@@ -27,9 +28,10 @@ from .coordinator import EvoConfigEntry, EvoCoordinator
 from .entity import EvoEntity
 from .pins import (
     HEAT_CHANNELS,
+    MODE_DAY_NIGHT,
     MODES,
-    PROBE_3_PIN,
     SWITCHED_CHANNEL,
+    SWITCHED_TEMPERATURE_PIN,
     Channel,
     clock_time,
     is_celsius,
@@ -42,7 +44,8 @@ from .pins import (
 class EvoSensorDescription(SensorEntityDescription):
     pin: str
     convert: Callable[[Any], float | str | None]
-    channel: Channel | None = None
+    channel: Channel
+    only_in_mode: int | None = None
 
 
 def _mode(value: Any) -> str | None:
@@ -54,7 +57,7 @@ def _time_text(value: Any) -> str | None:
     return parsed.isoformat("minutes") if parsed else None
 
 
-def _descriptions(pins: dict[str, Any]) -> list[EvoSensorDescription]:
+def _descriptions(pins: dict[str, Any], model: str) -> list[EvoSensorDescription]:
     unit = UnitOfTemperature.CELSIUS if is_celsius(pins) else UnitOfTemperature.FAHRENHEIT
     temperature: dict[str, Any] = {
         "device_class": SensorDeviceClass.TEMPERATURE,
@@ -64,11 +67,11 @@ def _descriptions(pins: dict[str, Any]) -> list[EvoSensorDescription]:
     }
     found: list[EvoSensorDescription] = []
 
-    def add(key: str, pin: str, convert: Callable[[Any], Any], channel: Channel | None = None, **kwargs: Any) -> None:
+    def add(key: str, pin: str, convert: Callable[[Any], Any], channel: Channel, **kwargs: Any) -> None:
         if pin in pins:
             found.append(
                 EvoSensorDescription(
-                    key=f"channel_{channel.number}_{key}" if channel else key,
+                    key=f"channel_{channel.number}_{key}",
                     translation_key=key,
                     pin=pin,
                     convert=convert,
@@ -93,14 +96,14 @@ def _descriptions(pins: dict[str, Any]) -> list[EvoSensorDescription]:
             entity_category=EntityCategory.DIAGNOSTIC)
         add_mode(channel)
 
-    add("probe_3", PROBE_3_PIN, number, **temperature)
     if SWITCHED_CHANNEL.in_use(pins):
+        if model != "connected_pro":  # The Pro has a humidity sensor here.
+            add("temperature", SWITCHED_TEMPERATURE_PIN, number, SWITCHED_CHANNEL, **temperature)
         add_mode(SWITCHED_CHANNEL)
-        # In day and night mode the first two times are the on and off times.
         add("on_time", SWITCHED_CHANNEL.period_time_pin(0), _time_text, SWITCHED_CHANNEL,
-            entity_category=EntityCategory.DIAGNOSTIC)
+            only_in_mode=MODE_DAY_NIGHT, entity_category=EntityCategory.DIAGNOSTIC)
         add("off_time", SWITCHED_CHANNEL.period_time_pin(1), _time_text, SWITCHED_CHANNEL,
-            entity_category=EntityCategory.DIAGNOSTIC)
+            only_in_mode=MODE_DAY_NIGHT, entity_category=EntityCategory.DIAGNOSTIC)
     return found
 
 
@@ -110,12 +113,14 @@ class EvoSensor(EvoEntity, SensorEntity):
     def __init__(self, coordinator: EvoCoordinator, description: EvoSensorDescription) -> None:
         super().__init__(coordinator, description.key)
         self.entity_description = description
-        if description.channel:
-            self._attr_translation_placeholders = {"channel": description.channel.name(coordinator.data.pins)}
+        self._attr_translation_placeholders = {"channel": description.channel.name(coordinator.data.pins)}
 
     @property
     def native_value(self) -> float | str | None:
-        return self.entity_description.convert(self.coordinator.data.pins.get(self.entity_description.pin))
+        description, pins = self.entity_description, self.coordinator.data.pins
+        if description.only_in_mode not in (None, pins.get(description.channel.mode_pin)):
+            return None
+        return description.convert(pins.get(description.pin))
 
 
 class RawPinSensor(EvoEntity, SensorEntity):
@@ -145,7 +150,7 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: EvoConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     coordinator = entry.runtime_data
-    async_add_entities(EvoSensor(coordinator, d) for d in _descriptions(coordinator.data.pins))
+    async_add_entities(EvoSensor(coordinator, d) for d in _descriptions(coordinator.data.pins, entry.data[CONF_MODEL]))
     known: set[str] = set()
 
     @callback
