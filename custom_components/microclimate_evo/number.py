@@ -41,7 +41,7 @@ class PeriodSetpoint(EvoEntity, NumberEntity):
 
     @property
     def available(self) -> bool:
-        return super().available and self._channel.plain_heating_schedule(self.coordinator.data.pins)
+        return super().available and self._channel.takes_setpoints(self.coordinator.data.pins)
 
     @property
     def native_value(self) -> float | None:

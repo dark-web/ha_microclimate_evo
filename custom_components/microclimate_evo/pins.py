@@ -8,7 +8,7 @@ raw sensors.
 What a value means depends on the channel's settings. In fixed control the
 Evo manual says a dimming channel outputs a set percentage with no temperature
 control, so writing a temperature there would set a heater's power. That is
-why setpoints may only be written while plain_heating_schedule() is true.
+why setpoints may only be written while takes_setpoints() is true.
 
 Each channel has a block of 30 pins laid out the same way: v30 for channel 1,
 v60 for channel 2 and v90 for channel 3, which only switches on and off. The Connected 2 has channels 1 and 3.
@@ -20,9 +20,15 @@ from datetime import time
 from typing import Any
 
 PERIODS = 8
-MODES = {0: "constant", 1: "day_night", 2: "multi"}
+
+# Read back after changing each setting in the app on channel 3 of a Connected 2.
+MODES = {0: "constant", 1: "day_night", 2: "multi", 3: "periodic", 4: "seasonal"}
 MODE_DAY_NIGHT = 1
 MODE_MULTI = 2
+CONTROLS = {0: "fixed", 1: "heating", 2: "cooling"}
+TEMPERATURE_CONTROLS = (1, 2)
+# The value for pulse has not been seen.
+TYPES = {0: "on_off", 1: "dimming"}
 
 
 @dataclass(frozen=True)
@@ -54,17 +60,16 @@ class Channel:
         return f"v{self.base + 23}"
 
     @property
-    def type_pins(self) -> tuple[str, str]:
-        """Output type and control type, in an order that is not known yet.
+    def control_pin(self) -> str:
+        return f"v{self.base + 22}"
 
-        Both read 1 on channels set to dimming and heating, and 0 on channels
-        set to on/off and fixed.
-        """
-        return f"v{self.base + 22}", f"v{self.base + 24}"
+    @property
+    def type_pin(self) -> str:
+        return f"v{self.base + 24}"
 
-    def plain_heating_schedule(self, pins: dict[str, Any]) -> bool:
+    def takes_setpoints(self, pins: dict[str, Any]) -> bool:
         """Whether all 8 values are in use and are temperatures."""
-        return pins.get(self.mode_pin) == MODE_MULTI and all(pins.get(pin) == 1 for pin in self.type_pins)
+        return pins.get(self.mode_pin) == MODE_MULTI and pins.get(self.control_pin) in TEMPERATURE_CONTROLS
 
     def name(self, pins: dict[str, Any]) -> str:
         name = pins.get(self.name_pin)
@@ -87,7 +92,8 @@ HEAT_CHANNELS = (
     HeatChannel(2, "v17", 60, "v1", "v5", "v9"),
 )
 SWITCHED_CHANNEL = Channel(3, "v18", 90)
-SWITCHED_STATE_PIN = "v10"
+# The output level. v10 looks like a state but shows the setpoint in heating and cooling.
+SWITCHED_OUTPUT_PIN = "v6"
 SWITCHED_TEMPERATURE_PIN = "v2"
 UNIT_PINS = ("v8", "v9")
 

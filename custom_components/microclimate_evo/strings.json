@@ -61,7 +61,9 @@
         "state": {
           "constant": "Constant",
           "day_night": "Day and night",
-          "multi": "Multi"
+          "multi": "Multi",
+          "periodic": "Periodic",
+          "seasonal": "Seasonal"
         }
       },
       "on_time": {
@@ -78,6 +80,21 @@
       },
       "high_alarm": {
         "name": "{channel} high alarm"
+      },
+      "control": {
+        "name": "{channel} control",
+        "state": {
+          "fixed": "Fixed",
+          "heating": "Heating",
+          "cooling": "Cooling"
+        }
+      },
+      "output_type": {
+        "name": "{channel} output type",
+        "state": {
+          "on_off": "On/off",
+          "dimming": "Dimming"
+        }
       }
     }
   }

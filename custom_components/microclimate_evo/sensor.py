@@ -27,11 +27,13 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .coordinator import EvoConfigEntry, EvoCoordinator
 from .entity import EvoEntity
 from .pins import (
+    CONTROLS,
     HEAT_CHANNELS,
     MODE_DAY_NIGHT,
     MODES,
     SWITCHED_CHANNEL,
     SWITCHED_TEMPERATURE_PIN,
+    TYPES,
     Channel,
     clock_time,
     is_celsius,
@@ -46,10 +48,6 @@ class EvoSensorDescription(SensorEntityDescription):
     convert: Callable[[Any], float | str | None]
     channel: Channel
     only_in_mode: int | None = None
-
-
-def _mode(value: Any) -> str | None:
-    return MODES.get(value)
 
 
 def _time_text(value: Any) -> str | None:
@@ -80,9 +78,14 @@ def _descriptions(pins: dict[str, Any], model: str) -> list[EvoSensorDescription
                 )
             )
 
-    def add_mode(channel: Channel) -> None:
-        add("mode", channel.mode_pin, _mode, channel, device_class=SensorDeviceClass.ENUM,
-            options=list(MODES.values()), entity_category=EntityCategory.DIAGNOSTIC)
+    def add_setup(channel: Channel) -> None:
+        for key, pin, names in (
+            ("mode", channel.mode_pin, MODES),
+            ("control", channel.control_pin, CONTROLS),
+            ("output_type", channel.type_pin, TYPES),
+        ):
+            add(key, pin, names.get, channel, device_class=SensorDeviceClass.ENUM,
+                options=list(names.values()), entity_category=EntityCategory.DIAGNOSTIC)
 
     def add_alarms(channel: Channel) -> None:
         for key, pin in (("low_alarm", channel.low_alarm_pin), ("high_alarm", channel.high_alarm_pin)):
@@ -101,13 +104,13 @@ def _descriptions(pins: dict[str, Any], model: str) -> list[EvoSensorDescription
             native_unit_of_measurement=UnitOfTime.MINUTES, suggested_display_precision=0,
             entity_category=EntityCategory.DIAGNOSTIC)
         add_alarms(channel)
-        add_mode(channel)
+        add_setup(channel)
 
     if SWITCHED_CHANNEL.in_use(pins):
         if model != "connected_pro":  # The Pro has a humidity sensor here.
             add("temperature", SWITCHED_TEMPERATURE_PIN, number, SWITCHED_CHANNEL, **temperature)
             add_alarms(SWITCHED_CHANNEL)
-        add_mode(SWITCHED_CHANNEL)
+        add_setup(SWITCHED_CHANNEL)
         add("on_time", SWITCHED_CHANNEL.period_time_pin(0), _time_text, SWITCHED_CHANNEL,
             only_in_mode=MODE_DAY_NIGHT, entity_category=EntityCategory.DIAGNOSTIC)
         add("off_time", SWITCHED_CHANNEL.period_time_pin(1), _time_text, SWITCHED_CHANNEL,

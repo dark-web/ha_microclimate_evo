@@ -48,9 +48,9 @@ class EvoCoordinator(DataUpdateCoordinator[EvoData]):
                 data = await self._async_read()
                 if not data.online:
                     raise HomeAssistantError("The thermostat is offline, so nothing was changed")
-                if not channel.plain_heating_schedule(data.pins):
+                if not channel.takes_setpoints(data.pins):
                     raise HomeAssistantError(
-                        "Setpoints can only be changed while the channel is heating in Multi mode, so nothing was changed"
+                        "Setpoints can only be changed in Multi mode with heating or cooling control, so nothing was changed"
                     )
                 if data.pins.get(pin) != value:
                     await self.client.async_set_pin(pin, value)
