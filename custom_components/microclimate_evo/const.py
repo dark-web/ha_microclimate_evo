@@ -8,6 +8,12 @@ DOMAIN = "microclimate_evo"
 BASE_URL = "https://microclimate.blynk.cc/external/api"
 REQUEST_TIMEOUT = 15
 SCAN_INTERVAL = timedelta(seconds=30)
+READ_BACK_TRIES = 3
+READ_BACK_DELAY = 1
+
+# Limits for a schedule setpoint. The thermostat itself accepts 0 to 100 °C.
+SETPOINT_MIN = 5.0
+SETPOINT_MAX = 40.0
 
 MODELS: dict[str, str] = {
     "connect": "Evo Connect",

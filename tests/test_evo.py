@@ -1,18 +1,23 @@
-"""Tests against a mocked Blynk cloud. Pin names and values are made up."""
+"""Tests against a mocked Blynk cloud."""
+import json
+from pathlib import Path
+
 import aiohttp
 import pytest
 from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_USER, ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMockResponse
 
 from custom_components.microclimate_evo.config_flow import _unique_id
 from custom_components.microclimate_evo.const import BASE_URL, DOMAIN, SCAN_INTERVAL
 from custom_components.microclimate_evo.diagnostics import async_get_config_entry_diagnostics
 
 TOKEN = "secret-token-1"
-PINS = {"v1": 21.5, "v2": "text", "v3": [1, 2], "v4": f"x{TOKEN}x"}
+PINS = {"v1": 21.5, "v2": 20, "v3": [1, 2], "v124": f"x{TOKEN}x"}
 INVALID = {"error": {"message": "Invalid token."}}
 USER_INPUT = {"name": "Rex", "model": "connected_2", "token": f" {TOKEN} "}
 
@@ -123,7 +128,109 @@ async def test_reauth(hass, aioclient_mock):
     assert entry.state is ConfigEntryState.LOADED
 
 
-async def test_only_reads(hass, aioclient_mock):
-    mock_cloud(aioclient_mock)
+async def test_only_reads_without_a_service_call(hass, aioclient_mock):
+    mock_cloud(aioclient_mock, fixture("connected_3"))
     await add_entry(hass)
     assert {call[1].path.rsplit("/", 1)[1] for call in aioclient_mock.mock_calls} == {"getAll", "isHardwareConnected"}
+
+
+def fixture(model):
+    return json.loads((Path(__file__).parent / "fixtures" / f"{model}.json").read_text())
+
+
+def number_states(hass):
+    return sorted(s.entity_id for s in hass.states.async_all("number"))
+
+
+async def test_two_heating_channels(hass, aioclient_mock):
+    mock_cloud(aioclient_mock, fixture("connected_3"))
+    await add_entry(hass)
+    state = lambda entity: hass.states.get(entity).state
+    assert float(state("sensor.rex_lamp_a_temperature")) == pytest.approx(25.32, abs=0.01)
+    assert state("sensor.rex_lamp_a_current_setpoint") == "25.4"
+    assert state("sensor.rex_lamp_b_current_setpoint") == "26.3"
+    assert float(state("sensor.rex_lamp_b_power")) == pytest.approx(32.94, abs=0.01)
+    assert float(state("sensor.rex_probe_3_temperature")) == pytest.approx(23.96, abs=0.01)
+    assert float(state("sensor.rex_lamp_a_ramp_time")) == 120
+    assert state("sensor.rex_lamp_a_mode") == "multi"
+    assert state("binary_sensor.rex_light") == "on"
+    assert state("sensor.rex_light_mode") == "day_night"
+    assert (state("sensor.rex_light_on_time"), state("sensor.rex_light_off_time")) == ("06:39", "17:43")
+    assert len(number_states(hass)) == 16
+    period_4 = hass.states.get("number.rex_lamp_b_period_4_setpoint")
+    assert (period_4.state, period_4.attributes["time"]) == ("26.0", "09:00")
+
+
+async def test_one_heating_channel(hass, aioclient_mock):
+    mock_cloud(aioclient_mock, fixture("connect"))
+    await add_entry(hass)
+    assert len(number_states(hass)) == 8
+    assert hass.states.get("sensor.rex_probe_3_temperature") is None
+
+
+async def test_two_channel_model_with_irregular_times(hass, aioclient_mock):
+    mock_cloud(aioclient_mock, fixture("connected_2"))
+    await add_entry(hass)
+    assert number_states(hass) == [f"number.rex_lamp_a_period_{i}_setpoint" for i in range(1, 9)]
+    times = [hass.states.get(e).attributes["time"] for e in number_states(hass)]
+    assert times == ["03:00", "07:00", "12:00", "16:00", "18:00", "20:00", "22:00", "23:59"]
+
+
+async def set_setpoint(hass, value):
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": "number.rex_lamp_b_period_4_setpoint", "value": value},
+        blocking=True,
+    )
+
+
+def updates(aioclient_mock):
+    return [dict(c[1].query) for c in aioclient_mock.mock_calls if c[1].path.endswith("/update")]
+
+
+async def test_write_setpoint(hass, aioclient_mock):
+    pins = fixture("connected_3")
+    mock_cloud(aioclient_mock, pins)
+    await add_entry(hass)
+
+    await set_setpoint(hass, 26.0)
+    assert updates(aioclient_mock) == []  # unchanged value is not sent
+
+    async def store(method, url, data):
+        aioclient_mock.clear_requests()
+        mock_cloud(aioclient_mock, {**pins, "v69": 26.4})
+        return AiohttpClientMockResponse(method, url, text="")
+
+    aioclient_mock.get(f"{BASE_URL}/update", side_effect=store)
+    sent = []
+    client = hass.config_entries.async_entries(DOMAIN)[0].runtime_data.client
+    original = client.async_set_pin
+
+    async def record(pin, value):
+        sent.append((pin, value))
+        await original(pin, value)
+
+    client.async_set_pin = record
+    await set_setpoint(hass, 26.4)
+    assert sent == [("v69", 26.4)]
+    assert hass.states.get("number.rex_lamp_b_period_4_setpoint").state == "26.4"
+
+
+async def test_write_failures(hass, aioclient_mock, monkeypatch):
+    monkeypatch.setattr("custom_components.microclimate_evo.coordinator.READ_BACK_DELAY", 0)
+    pins = fixture("connected_3")
+    mock_cloud(aioclient_mock, pins)
+    await add_entry(hass)
+    with pytest.raises(ServiceValidationError):
+        await set_setpoint(hass, 41)
+
+    aioclient_mock.get(f"{BASE_URL}/update", text="")
+    with pytest.raises(HomeAssistantError, match="did not keep"):
+        await set_setpoint(hass, 26.4)
+    assert updates(aioclient_mock) == [{"token": TOKEN, "v69": "26.4"}]
+
+    mock_cloud(aioclient_mock, pins, online="false")
+    with pytest.raises(HomeAssistantError, match="offline"):
+        await set_setpoint(hass, 26.4)
+    assert updates(aioclient_mock) == []

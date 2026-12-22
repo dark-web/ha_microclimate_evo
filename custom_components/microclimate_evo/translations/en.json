@@ -3,13 +3,21 @@
     "step": {
       "user": {
         "title": "Add an Evo thermostat",
-        "data": {"name": "Name", "model": "Model", "token": "Device token"},
-        "data_description": {"token": "The Blynk token for this thermostat. Anyone who has it can control the heating, so keep it private."}
+        "data": {
+          "name": "Name",
+          "model": "Model",
+          "token": "Device token"
+        },
+        "data_description": {
+          "token": "The Blynk token for this thermostat. Anyone who has it can control the heating, so keep it private."
+        }
       },
       "reauth_confirm": {
         "title": "Enter a new token",
         "description": "The token for {name} is no longer accepted.",
-        "data": {"token": "Device token"}
+        "data": {
+          "token": "Device token"
+        }
       }
     },
     "error": {
@@ -22,7 +30,52 @@
     }
   },
   "entity": {
-    "binary_sensor": {"online": {"name": "Cloud connection"}},
-    "sensor": {"raw_pin": {"name": "Raw {pin}"}}
+    "binary_sensor": {
+      "online": {
+        "name": "Cloud connection"
+      },
+      "switched_channel": {
+        "name": "{channel}"
+      }
+    },
+    "number": {
+      "period_setpoint": {
+        "name": "{channel} period {period} setpoint"
+      }
+    },
+    "sensor": {
+      "temperature": {
+        "name": "{channel} temperature"
+      },
+      "setpoint": {
+        "name": "{channel} current setpoint"
+      },
+      "power": {
+        "name": "{channel} power"
+      },
+      "ramp": {
+        "name": "{channel} ramp time"
+      },
+      "mode": {
+        "name": "{channel} mode",
+        "state": {
+          "constant": "Constant",
+          "day_night": "Day and night",
+          "multi": "Multi"
+        }
+      },
+      "probe_3": {
+        "name": "Probe 3 temperature"
+      },
+      "on_time": {
+        "name": "{channel} on time"
+      },
+      "off_time": {
+        "name": "{channel} off time"
+      },
+      "raw_pin": {
+        "name": "Raw {pin}"
+      }
+    }
   }
 }

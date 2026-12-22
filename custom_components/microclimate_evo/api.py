@@ -24,7 +24,7 @@ class EvoAuthError(EvoError):
 
 
 class EvoClient:
-    """Reads one Evo thermostat."""
+    """Reads and writes one Evo thermostat."""
 
     def __init__(self, session: aiohttp.ClientSession, token: str) -> None:
         self._session = session
@@ -44,11 +44,15 @@ class EvoClient:
             raise EvoError("Unexpected answer from the Blynk cloud")
         return data
 
-    async def _get(self, endpoint: str) -> Any:
+    async def async_set_pin(self, pin: str, value: float) -> None:
+        """Store a new value for one pin."""
+        await self._get("update", {pin: str(value)})
+
+    async def _get(self, endpoint: str, params: dict[str, str] | None = None) -> Any:
         try:
             async with self._session.get(
                 f"{BASE_URL}/{endpoint}",
-                params={"token": self._token},
+                params={"token": self._token, **(params or {})},
                 timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
             ) as resp:
                 status = resp.status

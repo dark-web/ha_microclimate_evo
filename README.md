@@ -3,7 +3,8 @@
 A custom integration for Microclimate Evo reptile thermostats that connect to
 Microclimate's Blynk cloud. Each thermostat is one device.
 
-**Status: early. This version only reads.** It never changes a thermostat setting.
+**Status: early.** It reads the thermostat and can change the 8 schedule setpoints of each heating
+channel. Changing a setpoint has only been tested against a fake cloud, not a real thermostat.
 It is not made or supported by Microclimate.
 
 ## Install
@@ -19,8 +20,23 @@ Anyone who has the token can control the heating. Do not post it in an issue.
 
 ## Entities
 
-- **Cloud connection**: whether the thermostat is connected to the cloud.
-- **Raw v*N***: the value of each Blynk pin, updated every 30 seconds. These are disabled by default and are for working out what each pin means.
+| Entity | For | Writable |
+|---|---|---|
+| Temperature, current setpoint, power, ramp time, mode | each heating channel | no |
+| Period 1 to 8 setpoint, with the period's time in the `time` attribute | each heating channel | yes, 5 to 40 °C |
+| State, mode, on time, off time | the on/off channel | no |
+| Probe 3 temperature | models with a third probe | no |
+| Cloud connection | the thermostat | no |
+| Raw v*N* (disabled by default) | every Blynk pin | no |
+
+- Entities are named after the channel names set in the Microclimate app when they are first added.
+- The thermostat reaches a period's setpoint **at** the period's time. With a 120-minute ramp, a 09:00 period starts to ramp at 07:00.
+- Period times are not the same on every thermostat. Check the `time` attribute before you copy a schedule to it.
+- The on and off times apply when the on/off channel is in day and night mode.
+- A setpoint is sent only if it differs and the thermostat is online. It is then read back from the cloud, which shows it was stored but not that the thermostat applied it.
+- Setpoints are left out if the thermostat is set to °F.
+
+The Evo Connected Pro is untested, and its humidity channel only shows as raw pins.
 
 ## Help identify the pins
 
