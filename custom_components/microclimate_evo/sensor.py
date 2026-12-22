@@ -94,6 +94,10 @@ def _descriptions(pins: dict[str, Any], model: str) -> list[EvoSensorDescription
         add("ramp", channel.ramp_pin, number, channel, device_class=SensorDeviceClass.DURATION,
             native_unit_of_measurement=UnitOfTime.MINUTES, suggested_display_precision=0,
             entity_category=EntityCategory.DIAGNOSTIC)
+        for key, pin in (("low_alarm", channel.low_alarm_pin), ("high_alarm", channel.high_alarm_pin)):
+            add(key, pin, number, channel, device_class=SensorDeviceClass.TEMPERATURE,
+                native_unit_of_measurement=unit, suggested_display_precision=1,
+                entity_category=EntityCategory.DIAGNOSTIC)
         add_mode(channel)
 
     if SWITCHED_CHANNEL.in_use(pins):

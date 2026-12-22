@@ -153,6 +153,8 @@ async def test_two_heating_channels(hass, aioclient_mock):
     assert float(state("sensor.rex_light_temperature")) == pytest.approx(23.96, abs=0.01)
     assert float(state("sensor.rex_lamp_a_ramp_time")) == 120
     assert state("sensor.rex_lamp_a_mode") == "multi"
+    alarms = [float(state(f"sensor.rex_lamp_{c}_{a}_alarm")) for c in "ab" for a in ("low", "high")]
+    assert alarms == [14, 38, 17, 35]
     assert state("binary_sensor.rex_light") == "on"
     assert state("sensor.rex_light_mode") == "day_night"
     assert (state("sensor.rex_light_on_time"), state("sensor.rex_light_off_time")) == ("06:39", "17:43")

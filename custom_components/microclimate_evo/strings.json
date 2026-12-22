@@ -72,6 +72,12 @@
       },
       "raw_pin": {
         "name": "Raw {pin}"
+      },
+      "low_alarm": {
+        "name": "{channel} low alarm"
+      },
+      "high_alarm": {
+        "name": "{channel} high alarm"
       }
     }
   }

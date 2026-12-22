@@ -42,15 +42,23 @@ class Channel:
         return f"v{self.base + 18}"
 
     @property
+    def low_alarm_pin(self) -> str:
+        return f"v{self.base + 19}"
+
+    @property
+    def high_alarm_pin(self) -> str:
+        return f"v{self.base + 20}"
+
+    @property
     def mode_pin(self) -> str:
         return f"v{self.base + 23}"
 
     @property
     def type_pins(self) -> tuple[str, str]:
-        """Output type and control type, in an order that is not known.
+        """Output type and control type, in an order that is not known yet.
 
-        Both read 1 on every channel seen heating to a setpoint, and 0 on every
-        channel that switches a light.
+        Both read 1 on channels set to dimming and heating, and 0 on channels
+        set to on/off and fixed.
         """
         return f"v{self.base + 22}", f"v{self.base + 24}"
 
