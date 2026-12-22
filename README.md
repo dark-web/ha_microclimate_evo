@@ -3,8 +3,8 @@
 A custom integration for Microclimate Evo reptile thermostats that connect to
 Microclimate's Blynk cloud. Each thermostat is one device.
 
-**Status: early.** It reads the thermostat and can change the 8 schedule setpoints of each heating
-channel. Changing a setpoint has only been tested against a fake cloud, not a real thermostat.
+**Status: early.** It reads the thermostat, can change the 8 schedule setpoints of each heating
+channel, and can switch the on/off channel. These writes have only been tested against a fake cloud.
 It is not made or supported by Microclimate.
 
 ## Install
@@ -25,6 +25,7 @@ Anyone who has the token can control the heating. Do not post it in an issue.
 | Temperature, current setpoint, power, ramp time, low and high alarm limits, mode, control, output type | each heating channel | no |
 | Period 1 to 8 setpoint, with the period's time in the `time` attribute | each heating channel | yes, 5 to 40 °C |
 | State, temperature, low and high alarm limits, mode, control, output type, on time, off time, periodic interval and duration | the on/off channel | no |
+| Switch | the on/off channel | yes, in constant mode with fixed control |
 | Cloud connection | the thermostat | no |
 | Raw v*N* (disabled by default) | every Blynk pin | no |
 
@@ -34,6 +35,7 @@ Anyone who has the token can control the heating. Do not post it in an issue.
 - The setpoints are only available in Multi mode with heating or cooling control, and nothing is written in any other setup. In fixed control the same values are an output percentage, not a temperature.
 - The output type shows as unknown for pulse, because its value has not been seen yet.
 - Switching a channel to Multi in the app can put its times in order, so a period's number can change. Go by the `time` attribute.
+- The switch is unavailable outside constant mode with fixed control, because the thermostat then decides the output itself. The switch shows what the channel is set to, and the state shows its actual output.
 - The on and off times are only shown while the on/off channel is in day and night or periodic mode. In periodic mode they are the start and finish.
 - The periodic interval is the value the Microclimate app shows, which it keeps in v55. The channel's own pin for it seems to be v115, and it is not known which one the thermostat uses.
 - A setpoint is sent only if it differs and the thermostat is online. It is then read back from the cloud, which shows it was stored but not that the thermostat applied it.

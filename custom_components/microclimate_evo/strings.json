@@ -102,6 +102,11 @@
       "periodic_duration": {
         "name": "{channel} periodic duration"
       }
+    },
+    "switch": {
+      "switched_channel": {
+        "name": "{channel}"
+      }
     }
   }
 }

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -13,7 +14,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .api import EvoAuthError, EvoClient, EvoError
 from .const import DOMAIN, READ_BACK_DELAY, READ_BACK_TRIES, SCAN_INTERVAL
-from .pins import HeatChannel
+from .pins import SWITCH_OFF, SWITCH_ON, SWITCH_PIN, HeatChannel, can_switch
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,21 +38,38 @@ class EvoCoordinator(DataUpdateCoordinator[EvoData]):
         self._write_lock = asyncio.Lock()
 
     async def async_set_setpoint(self, channel: HeatChannel, index: int, value: float) -> None:
-        """Write one schedule setpoint, then read it back from the cloud.
+        """Write one schedule setpoint."""
+        await self._async_write(
+            channel.period_value_pin(index),
+            value,
+            channel.takes_setpoints,
+            "Setpoints can only be changed in Multi mode with heating or cooling control, so nothing was changed",
+        )
 
-        This shows that the cloud holds the value. It does not prove that the
-        thermostat has applied it.
+    async def async_switch_channel(self, on: bool) -> None:
+        """Switch the on/off channel."""
+        await self._async_write(
+            SWITCH_PIN,
+            SWITCH_ON if on else SWITCH_OFF,
+            can_switch,
+            "The channel can only be switched in constant mode with fixed control, so nothing was changed",
+        )
+
+    async def _async_write(
+        self, pin: str, value: float, allowed: Callable[[dict[str, Any]], bool], refusal: str
+    ) -> None:
+        """Write one pin if the channel's settings allow it, then read it back.
+
+        The settings are read just before the write. The read-back shows that the
+        cloud holds the value, not that the thermostat has applied it.
         """
-        pin = channel.period_value_pin(index)
         async with self._write_lock:
             try:
                 data = await self._async_read()
                 if not data.online:
                     raise HomeAssistantError("The thermostat is offline, so nothing was changed")
-                if not channel.takes_setpoints(data.pins):
-                    raise HomeAssistantError(
-                        "Setpoints can only be changed in Multi mode with heating or cooling control, so nothing was changed"
-                    )
+                if not allowed(data.pins):
+                    raise HomeAssistantError(refusal)
                 if data.pins.get(pin) != value:
                     await self.client.async_set_pin(pin, value)
                     for _ in range(READ_BACK_TRIES):

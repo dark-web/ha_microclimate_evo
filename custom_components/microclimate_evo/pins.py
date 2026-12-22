@@ -96,12 +96,23 @@ SWITCHED_CHANNEL = Channel(3, "v18", 90)
 # The output level. v10 looks like a state but shows the setpoint in heating and cooling.
 SWITCHED_OUTPUT_PIN = "v6"
 SWITCHED_TEMPERATURE_PIN = "v2"
+# Switches the output, but only with the settings can_switch() checks for. In day
+# and night mode the output follows the times instead.
+SWITCH_PIN = "v93"
+SWITCH_ON = 25
+SWITCH_OFF = 0
 # Periodic timing. The app shows and sets the interval in channel 1's block (v55),
 # not in v115 where the layout puts it. Seen on a Connected 2 only, and which of
 # the two the thermostat obeys is not known, so do not write either.
 PERIODIC_INTERVAL_PIN = "v55"
 PERIODIC_DURATION_PIN = "v116"
 UNIT_PINS = ("v8", "v9")
+
+
+def can_switch(pins: dict[str, Any]) -> bool:
+    """Constant mode, fixed control and on/off type: the setup it was tested in."""
+    channel = SWITCHED_CHANNEL
+    return all(pins.get(pin) == 0 for pin in (channel.mode_pin, channel.control_pin, channel.type_pin))
 
 
 def number(value: Any) -> float | None:

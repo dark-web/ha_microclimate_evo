@@ -305,3 +305,42 @@ async def test_periodic(hass, aioclient_mock):
     mock_cloud(aioclient_mock, {**pins, "v113": 0})
     await entry.runtime_data.async_refresh()
     assert states() == ["unknown"] * 4
+
+
+async def switch(hass, action):
+    await hass.services.async_call("switch", action, {"entity_id": "switch.rex_light"}, blocking=True)
+
+
+async def test_switch(hass, aioclient_mock):
+    pins = fixture("connected_2")
+    mock_cloud(aioclient_mock, pins)
+    await add_entry(hass)
+    assert hass.states.get("switch.rex_light").state == "on"
+    await switch(hass, "turn_on")
+    assert updates(aioclient_mock) == []
+
+    sent = []
+
+    async def store(pin, value):
+        sent.append((pin, value))
+        mock_cloud(aioclient_mock, {**pins, pin: float(value)})
+
+    hass.config_entries.async_entries(DOMAIN)[0].runtime_data.client.async_set_pin = store
+    await switch(hass, "turn_off")
+    assert hass.states.get("switch.rex_light").state == "off"
+    await switch(hass, "turn_on")
+    assert hass.states.get("switch.rex_light").state == "on"
+    assert sent == [("v93", 0), ("v93", 25)]
+
+
+@pytest.mark.parametrize("change", [{"v113": 1}, {"v113": 2}, {"v112": 1}, {"v114": 1}, {"v114": None}])
+async def test_switch_refuses_other_settings(hass, aioclient_mock, change):
+    pins = fixture("connected_2")
+    mock_cloud(aioclient_mock, pins)
+    entry = await add_entry(hass)
+    mock_cloud(aioclient_mock, {**pins, **change})
+    with pytest.raises(HomeAssistantError, match="constant mode"):
+        await switch(hass, "turn_off")
+    assert updates(aioclient_mock) == []
+    await entry.runtime_data.async_refresh()
+    assert hass.states.get("switch.rex_light").state == "unavailable"
