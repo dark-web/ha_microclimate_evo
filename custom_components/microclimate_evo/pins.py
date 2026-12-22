@@ -5,10 +5,10 @@ checked against the setpoints and light changes the thermostats made. Only
 pins whose meaning was checked that way are listed. The rest stay available as
 raw sensors.
 
-What a value means depends on the channel's settings. In fixed control the
-Evo manual says a dimming channel outputs a set percentage with no temperature
-control, so writing a temperature there would set a heater's power. That is
-why setpoints may only be written while plain_heating_schedule() is true.
+What a value means depends on the channel's settings. In fixed control a
+heating channel outputs a set percentage with no temperature control, and its
+setpoint reads "29.4%" instead of "29.4C", so writing a temperature there would set a heater's power. That is
+why setpoints may only be written while takes_setpoints() is true.
 
 Each channel has a block of 30 pins laid out the same way: v30 for channel 1,
 v60 for channel 2 and v90 for channel 3, which only switches on and off. The Connected 2 has channels 1 and 3.
@@ -20,9 +20,17 @@ from datetime import time
 from typing import Any
 
 PERIODS = 8
-MODES = {0: "constant", 1: "day_night", 2: "multi"}
+
+# Read back after changing each setting in the app on a Connected 2.
+MODES = {0: "constant", 1: "day_night", 2: "multi", 3: "periodic", 4: "seasonal"}
 MODE_DAY_NIGHT = 1
 MODE_MULTI = 2
+MODE_PERIODIC = 3
+CONTROLS = {0: "fixed", 1: "heating", 2: "cooling"}
+TEMPERATURE_CONTROLS = (1, 2)
+# 0 means pulse on a heating channel, which the app does not let you set to on/off.
+HEAT_TYPES = {0: "pulse", 1: "dimming"}
+SWITCHED_TYPES = {0: "on_off"}
 
 
 @dataclass(frozen=True)
@@ -42,21 +50,28 @@ class Channel:
         return f"v{self.base + 18}"
 
     @property
+    def low_alarm_pin(self) -> str:
+        return f"v{self.base + 19}"
+
+    @property
+    def high_alarm_pin(self) -> str:
+        return f"v{self.base + 20}"
+
+    @property
     def mode_pin(self) -> str:
         return f"v{self.base + 23}"
 
     @property
-    def type_pins(self) -> tuple[str, str]:
-        """Output type and control type, in an order that is not known.
+    def control_pin(self) -> str:
+        return f"v{self.base + 22}"
 
-        Both read 1 on every channel seen heating to a setpoint, and 0 on every
-        channel that switches a light.
-        """
-        return f"v{self.base + 22}", f"v{self.base + 24}"
+    @property
+    def type_pin(self) -> str:
+        return f"v{self.base + 24}"
 
-    def plain_heating_schedule(self, pins: dict[str, Any]) -> bool:
+    def takes_setpoints(self, pins: dict[str, Any]) -> bool:
         """Whether all 8 values are in use and are temperatures."""
-        return pins.get(self.mode_pin) == MODE_MULTI and all(pins.get(pin) == 1 for pin in self.type_pins)
+        return pins.get(self.mode_pin) == MODE_MULTI and pins.get(self.control_pin) in TEMPERATURE_CONTROLS
 
     def name(self, pins: dict[str, Any]) -> str:
         name = pins.get(self.name_pin)
@@ -79,9 +94,26 @@ HEAT_CHANNELS = (
     HeatChannel(2, "v17", 60, "v1", "v5", "v9"),
 )
 SWITCHED_CHANNEL = Channel(3, "v18", 90)
-SWITCHED_STATE_PIN = "v10"
+# The output level. v10 looks like a state but shows the setpoint in heating and cooling.
+SWITCHED_OUTPUT_PIN = "v6"
 SWITCHED_TEMPERATURE_PIN = "v2"
+# Switches the output, but only with the settings can_switch() checks for. In day
+# and night mode the output follows the times instead.
+SWITCH_PIN = "v93"
+SWITCH_ON = 25
+SWITCH_OFF = 0
+# Periodic timing. The app shows and sets the interval in channel 1's block (v55),
+# not in v115 where the layout puts it. Seen on a Connected 2 only, and which of
+# the two the thermostat obeys is not known, so do not write either.
+PERIODIC_INTERVAL_PIN = "v55"
+PERIODIC_DURATION_PIN = "v116"
 UNIT_PINS = ("v8", "v9")
+
+
+def can_switch(pins: dict[str, Any]) -> bool:
+    """Constant mode, fixed control and on/off type: the setup it was tested in."""
+    channel = SWITCHED_CHANNEL
+    return all(pins.get(pin) == 0 for pin in (channel.mode_pin, channel.control_pin, channel.type_pin))
 
 
 def number(value: Any) -> float | None:
