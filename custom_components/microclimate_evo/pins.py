@@ -108,6 +108,9 @@ SWITCH_OFF = 0
 # the two the thermostat obeys is not known, so do not write either.
 PERIODIC_INTERVAL_PIN = "v55"
 PERIODIC_DURATION_PIN = "v116"
+# The thermostat's own date and clock. The clock can be minutes out, so only use
+# them to see that the thermostat is still sending.
+CLOCK_PINS = ("v26", "v27")
 UNIT_PINS = ("v8", "v9")
 
 

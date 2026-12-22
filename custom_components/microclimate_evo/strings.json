@@ -29,6 +29,19 @@
       "reauth_successful": "The token was updated."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Evo options",
+        "data": {
+          "poll_interval": "Polling interval"
+        },
+        "data_description": {
+          "poll_interval": "How often to read the thermostat from Microclimate's cloud, from 15 to 300 seconds."
+        }
+      }
+    }
+  },
   "entity": {
     "binary_sensor": {
       "online": {
@@ -102,6 +115,9 @@
       },
       "periodic_duration": {
         "name": "{channel} periodic duration"
+      },
+      "last_reported": {
+        "name": "Last reported"
       }
     },
     "switch": {

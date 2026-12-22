@@ -1,13 +1,16 @@
 """Constants for Microclimate Evo."""
 from __future__ import annotations
 
-from datetime import timedelta
-
 DOMAIN = "microclimate_evo"
 
 BASE_URL = "https://microclimate.blynk.cc/external/api"
 REQUEST_TIMEOUT = 15
-SCAN_INTERVAL = timedelta(seconds=30)
+CONF_POLL_INTERVAL = "poll_interval"
+# Seconds between readings. A reading is two requests, which count towards
+# the message quota of the Blynk account Microclimate pays for.
+POLL_INTERVAL_DEFAULT = 30
+POLL_INTERVAL_MIN = 15
+POLL_INTERVAL_MAX = 300
 READ_BACK_TRIES = 5
 READ_BACK_DELAY = 1
 

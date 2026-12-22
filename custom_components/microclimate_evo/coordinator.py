@@ -6,7 +6,7 @@ import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import time
+from datetime import datetime, time, timedelta
 from itertools import pairwise
 from typing import Any
 
@@ -14,10 +14,12 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .api import EvoAuthError, EvoClient, EvoError
-from .const import DOMAIN, READ_BACK_DELAY, READ_BACK_TRIES, SCAN_INTERVAL
+from .const import CONF_POLL_INTERVAL, DOMAIN, POLL_INTERVAL_DEFAULT, READ_BACK_DELAY, READ_BACK_TRIES
 from .pins import (
+    CLOCK_PINS,
     PERIODS,
     SWITCH_OFF,
     SWITCH_ON,
@@ -58,8 +60,17 @@ class EvoCoordinator(DataUpdateCoordinator[EvoData]):
     config_entry: EvoConfigEntry
 
     def __init__(self, hass: HomeAssistant, entry: EvoConfigEntry, client: EvoClient) -> None:
-        super().__init__(hass, _LOGGER, config_entry=entry, name=DOMAIN, update_interval=SCAN_INTERVAL)
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=entry,
+            name=DOMAIN,
+            update_interval=timedelta(seconds=entry.options.get(CONF_POLL_INTERVAL, POLL_INTERVAL_DEFAULT)),
+        )
         self.client = client
+        # When the thermostat's clock was last seen to move. None until it has.
+        self.last_reported: datetime | None = None
+        self._clock: list[Any] | None = None
         self._write_lock = asyncio.Lock()
         self._last_read: EvoData | None = None
         self._write_sent = False
@@ -213,6 +224,10 @@ class EvoCoordinator(DataUpdateCoordinator[EvoData]):
 
     async def _async_read(self) -> EvoData:
         online, pins = await asyncio.gather(self.client.async_is_online(), self.client.async_get_all())
+        clock = [pins.get(pin) for pin in CLOCK_PINS]
+        if self._clock is not None and clock != self._clock:
+            self.last_reported = dt_util.utcnow()
+        self._clock = clock
         self._last_read = EvoData(online=online, pins=pins)
         return self._last_read
 

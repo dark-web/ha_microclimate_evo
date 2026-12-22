@@ -4,10 +4,11 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import time
+from datetime import datetime, time
 from typing import Any
 
 from homeassistant.components.sensor import (
+    RestoreSensor,
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
@@ -27,6 +28,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .coordinator import EvoConfigEntry, EvoCoordinator
 from .entity import EvoEntity
 from .pins import (
+    CLOCK_PINS,
     CONTROLS,
     HEAT_CHANNELS,
     HEAT_TYPES,
@@ -142,6 +144,33 @@ class EvoSensor(EvoEntity, SensorEntity):
         return description.convert(pins.get(description.pin))
 
 
+class LastReportedSensor(EvoEntity, RestoreSensor):
+    """When the thermostat last sent anything, to the minute.
+
+    Blynk keeps the last value of every pin, so the other entities still look
+    normal after the thermostat stops. Its clock pins stop moving.
+    """
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = "last_reported"
+
+    def __init__(self, coordinator: EvoCoordinator) -> None:
+        super().__init__(coordinator, "last_reported")
+        self._restored: datetime | None = None
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        data = await self.async_get_last_sensor_data()
+        if data and isinstance(data.native_value, datetime):
+            self._restored = data.native_value
+
+    @property
+    def native_value(self) -> datetime | None:
+        reported = self.coordinator.last_reported or self._restored
+        return reported.replace(second=0, microsecond=0) if reported else None
+
+
 class RawPinSensor(EvoEntity, SensorEntity):
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_entity_registry_enabled_default = False
@@ -170,6 +199,8 @@ async def async_setup_entry(
 ) -> None:
     coordinator = entry.runtime_data
     async_add_entities(EvoSensor(coordinator, d) for d in _descriptions(coordinator.data.pins, entry.data[CONF_MODEL]))
+    if all(pin in coordinator.data.pins for pin in CLOCK_PINS):
+        async_add_entities([LastReportedSensor(coordinator)])
     known: set[str] = set()
 
     @callback
