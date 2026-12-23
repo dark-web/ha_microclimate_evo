@@ -11,9 +11,9 @@ const DAY = 1440; // minutes
 const LAST_MINUTE = DAY - 1;
 const TEMP_MIN = 5;
 const TEMP_MAX = 40;
+const TEMP_STEP = 0.5; // the thermostat works in half degrees
 const RAMP_MAX = 180;
 const DRAG_MINUTES = 5;
-const DRAG_DEGREES = 0.5;
 const DRAG_START_PX = 4;
 const HEIGHT = 250;
 const PLOT = { left: 42, right: 12, top: 34, bottom: 24 };
@@ -30,7 +30,7 @@ const READ_ONLY = {
 
 const pad = (n) => String(n).padStart(2, "0");
 const clamp = (n, low, high) => Math.min(Math.max(n, low), high);
-const round1 = (n) => Math.round(n * 10) / 10;
+const toStep = (degrees) => Math.round(degrees / TEMP_STEP) * TEMP_STEP;
 
 export const toMinutes = (text) => {
   const match = /^(\d{1,2}):(\d{2})/.exec(text ?? "");
@@ -153,7 +153,7 @@ const BODY = `
         <button class="plain step next" aria-label="Next period">›</button>
       </div>
       <label>Time<input class="time" type="time"></label>
-      <label>Temp (°C)<input class="value" type="number" min="${TEMP_MIN}" max="${TEMP_MAX}" step="0.1" inputmode="decimal"></label>
+      <label>Temp (°C)<input class="value" type="number" min="${TEMP_MIN}" max="${TEMP_MAX}" step="${TEMP_STEP}" inputmode="decimal"></label>
       <label>Ramp (min)<input class="ramp" type="number" min="0" max="${RAMP_MAX}" step="1" inputmode="numeric"></label>
     </div>
     <div class="notice message" role="status" hidden></div>
@@ -281,7 +281,7 @@ class EvoScheduleCard extends HTMLElement {
     const live = this._live();
     if (!live) return;
     const next = { ...this._draft(live).points[index], ...change };
-    this._edits.set(index, { t: Math.round(next.t), v: round1(next.v) });
+    this._edits.set(index, { t: Math.round(next.t), v: toStep(next.v) });
     this._message = null;
     this._render();
   }
@@ -391,7 +391,7 @@ class EvoScheduleCard extends HTMLElement {
     const [low, high] = timeLimits(points, drag.index);
     const { minutesPerPx, degreesPerPx, low: axisLow, high: axisHigh } = this._scale;
     const t = snap(drag.start.t + dx * minutesPerPx, drag.start.t, DRAG_MINUTES);
-    const v = snap(drag.start.v - dy * degreesPerPx, drag.start.v, DRAG_DEGREES);
+    const v = snap(drag.start.v - dy * degreesPerPx, drag.start.v, TEMP_STEP);
     this._setPoint(drag.index, {
       t: clamp(t, low, high),
       v: clamp(v, Math.max(TEMP_MIN, axisLow), Math.min(TEMP_MAX, axisHigh)),
@@ -419,7 +419,7 @@ class EvoScheduleCard extends HTMLElement {
   _keyDown(ev) {
     const index = Number(ev.target.dataset?.index);
     const move = {
-      ArrowLeft: [-DRAG_MINUTES, 0], ArrowRight: [DRAG_MINUTES, 0], ArrowDown: [0, -0.1], ArrowUp: [0, 0.1],
+      ArrowLeft: [-DRAG_MINUTES, 0], ArrowRight: [DRAG_MINUTES, 0], ArrowDown: [0, -TEMP_STEP], ArrowUp: [0, TEMP_STEP],
     }[ev.key];
     if (!move || !Number.isInteger(index) || !this._canEdit) return;
     ev.preventDefault();
@@ -431,8 +431,8 @@ class EvoScheduleCard extends HTMLElement {
   }
 
   /** Put a typed number within its limits, and say so if it had to change. */
-  _typed(value, low, high, describe) {
-    const kept = clamp(value, low, high);
+  _typed(value, low, high, describe, round = (n) => n) {
+    const kept = round(clamp(value, low, high));
     const message = kept === value ? null : { text: describe, error: false };
     return { kept, message };
   }
@@ -453,7 +453,7 @@ class EvoScheduleCard extends HTMLElement {
   _valueTyped(input) {
     if (Number.isFinite(input.valueAsNumber) && this._canEdit) {
       const { kept, message } = this._typed(input.valueAsNumber, TEMP_MIN, TEMP_MAX,
-        `Temperatures have to be from ${TEMP_MIN} to ${TEMP_MAX} °C.`);
+        `Temperatures have to be from ${TEMP_MIN} to ${TEMP_MAX} °C, in steps of ${TEMP_STEP}.`, toStep);
       this._setPoint(this._selected, { v: kept });
       this._message = message;
     }
@@ -475,7 +475,9 @@ class EvoScheduleCard extends HTMLElement {
   async _save() {
     const live = this._live();
     if (this._saving || !live || !this._canEdit) return;
-    const wanted = this._draft(live);
+    const draft = this._draft(live);
+    // The integration rounds every setpoint it writes, so expect the same back.
+    const wanted = { ...draft, points: draft.points.map((p) => ({ ...p, v: toStep(p.v) })) };
     if (!inOrder(wanted.points)) return;
     const data = {
       entity_id: this._config.entity,

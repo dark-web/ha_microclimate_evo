@@ -220,7 +220,7 @@ async def test_write_setpoint(hass, aioclient_mock):
 
     async def store(method, url, data):
         aioclient_mock.clear_requests()
-        mock_cloud(aioclient_mock, {**pins, "v69": 26.4})
+        mock_cloud(aioclient_mock, {**pins, "v69": 26.5})
         return AiohttpClientMockResponse(method, url, text="")
 
     aioclient_mock.get(f"{BASE_URL}/update", side_effect=store)
@@ -233,9 +233,9 @@ async def test_write_setpoint(hass, aioclient_mock):
         await original(pin, value)
 
     client.async_set_pin = record
-    await set_setpoint(hass, 26.4)
-    assert sent == [("v69", 26.4)]
-    assert hass.states.get("number.rex_lamp_b_period_4_setpoint").state == "26.4"
+    await set_setpoint(hass, 26.5)
+    assert sent == [("v69", 26.5)]
+    assert hass.states.get("number.rex_lamp_b_period_4_setpoint").state == "26.5"
 
 
 async def test_write_failures(hass, aioclient_mock, monkeypatch):
@@ -248,12 +248,12 @@ async def test_write_failures(hass, aioclient_mock, monkeypatch):
 
     aioclient_mock.get(f"{BASE_URL}/update", text="")
     with pytest.raises(HomeAssistantError, match="did not keep"):
-        await set_setpoint(hass, 26.4)
-    assert updates(aioclient_mock) == [{"token": TOKEN, "v69": "26.4"}]
+        await set_setpoint(hass, 26.5)
+    assert updates(aioclient_mock) == [{"token": TOKEN, "v69": "26.5"}]
 
     mock_cloud(aioclient_mock, pins, online="false")
     with pytest.raises(HomeAssistantError, match="offline"):
-        await set_setpoint(hass, 26.4)
+        await set_setpoint(hass, 26.5)
     assert updates(aioclient_mock) == []
 
 
@@ -266,7 +266,7 @@ async def test_no_setpoint_write_unless_a_temperature_in_multi_mode(hass, aiocli
     # The channel changed after the last poll: the write itself has to notice.
     mock_cloud(aioclient_mock, {**pins, **change})
     with pytest.raises(HomeAssistantError, match="Multi mode"):
-        await set_setpoint(hass, 26.4)
+        await set_setpoint(hass, 26.5)
     assert updates(aioclient_mock) == []
 
     await entry.runtime_data.async_refresh()
@@ -818,3 +818,15 @@ async def test_card_is_served(hass, hass_client_no_auth):
     assert response.status == 200
     assert "javascript" in response.headers["Content-Type"]
     assert "evo-schedule-card" in await response.text()
+
+
+async def test_setpoints_are_rounded_to_half_degrees(hass, aioclient_mock):
+    cloud = FakeCloud(aioclient_mock, fixture("connected_3"))
+    await add_entry(hass)
+    assert hass.states.get("number.rex_lamp_b_period_4_setpoint").attributes["step"] == 0.5
+    await set_setpoint(hass, 26.2)  # it is 26.0
+    assert cloud.sent == []
+    await set_setpoint(hass, 26.9)
+    assert cloud.sent == [("v69", ["27.0"])]
+    await set_schedule(hass, GRID, [20.7, 19.8, 19.2, 22.7, 26.9, 27.2, 24.2, 22])
+    assert [cloud.pins[f"v{pin}"] for pin in range(63, 79, 2)] == [20.5, 20, 19, 22.5, 27, 27, 24, 22]

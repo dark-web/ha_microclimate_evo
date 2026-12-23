@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN, RAMP_MAX, SETPOINT_MAX, SETPOINT_MIN
+from .const import DOMAIN, RAMP_MAX, SETPOINT_MAX, SETPOINT_MIN, SETPOINT_STEP
 from .coordinator import EvoConfigEntry, EvoCoordinator
 from .entity import EvoEntity
 from .pins import HEAT_CHANNELS, PERIODS, HeatChannel, clock_time, is_celsius, number
@@ -25,7 +25,7 @@ class PeriodSetpoint(EvoEntity, NumberEntity):
     _attr_mode = NumberMode.BOX
     _attr_native_max_value = SETPOINT_MAX
     _attr_native_min_value = SETPOINT_MIN
-    _attr_native_step = 0.1
+    _attr_native_step = SETPOINT_STEP
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
     _attr_translation_key = "period_setpoint"
 
@@ -54,7 +54,7 @@ class PeriodSetpoint(EvoEntity, NumberEntity):
         return {"time": at.isoformat("minutes") if at else None}
 
     async def async_set_native_value(self, value: float) -> None:
-        await self.coordinator.async_set_setpoint(self._channel, self._index, round(value, 1))
+        await self.coordinator.async_set_setpoint(self._channel, self._index, value)
 
 
 class RampTime(EvoEntity, NumberEntity):
