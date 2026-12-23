@@ -18,6 +18,10 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async_setup_services(hass)
+    if "frontend" in hass.config.components:
+        from .frontend import async_register_card
+
+        await async_register_card(hass)
     return True
 
 

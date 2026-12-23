@@ -1,8 +1,10 @@
 """Tests against a mocked Blynk cloud."""
 import asyncio
 import json
+import re
 from datetime import timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 import aiohttp
 import pytest
@@ -779,3 +781,40 @@ async def test_blueprint_turns_the_plug_on_after_a_restart_midway(hass, automati
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
     await automation.run(1)
     assert automation.plug_calls == ["turn_on"]
+
+
+@pytest.mark.parametrize(
+    ("change", "online", "unit", "reason"),
+    [
+        ({}, "true", "°C", None),
+        ({}, "false", "°C", "offline"),
+        ({"v53": 1}, "true", "°C", "mode"),
+        ({"v52": 0, "v8": "29.4%"}, "true", "%", "control"),
+        ({"v36": "21600\x0021600\x00Etc/UTC\x000"}, "true", "°C", "order"),
+        ({"v8": "80.1F"}, "true", "°F", "unit"),
+    ],
+)
+async def test_schedule_attributes(hass, aioclient_mock, change, online, unit, reason):
+    pins = json.loads((Path(__file__).parent / "fixtures/connected_2.json").read_text()) | change
+    mock_cloud(aioclient_mock, pins=pins, online=online)
+    await add_entry(hass)
+    attributes = hass.states.get("sensor.rex_lamp_a_current_setpoint").attributes
+    assert attributes["schedule"][0] == {"time": "03:00", "temperature": 19.0}
+    assert attributes["schedule"][7] == {"time": "23:59", "temperature": 19.5}
+    assert (attributes["channel"], attributes["ramp"], attributes["schedule_unit"]) == (1, 120, unit)
+    assert (attributes["editable"], attributes["read_only_reason"]) == (reason is None, reason)
+    assert "schedule" not in hass.states.get("sensor.rex_lamp_a_temperature").attributes
+
+
+async def test_card_is_served(hass, hass_client_no_auth):
+    pytest.importorskip("hass_frontend")
+    assert await async_setup_component(hass, "frontend", {})
+    assert await async_setup_component(hass, DOMAIN, {})
+    client = await hass_client_no_auth()
+    with patch("homeassistant.components.onboarding.async_is_onboarded", return_value=True):
+        page = await (await client.get("/")).text()
+    url = re.search(r"/microclimate_evo/evo-schedule-card\.js\?v=[0-9a-f]{12}", page)
+    response = await client.get(url[0])
+    assert response.status == 200
+    assert "javascript" in response.headers["Content-Type"]
+    assert "evo-schedule-card" in await response.text()

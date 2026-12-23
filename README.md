@@ -98,6 +98,34 @@ at most once every 6 hours by default, because a reset interrupts the heating.
 
 The Evo Connected Pro is untested, and its humidity sensor only shows as a raw pin.
 
+## Schedule card
+
+The integration includes a dashboard card that draws a heating channel's 8 periods and ramps across 24 hours.
+It loads by itself, so there is nothing else to install. After an update, reload the page or reopen the app if the card is missing.
+
+<img src="docs/schedule-card.png" width="500" alt="The schedule card with one point being moved">
+
+1. Edit a dashboard, add a card, open the **By card** tab and choose **Evo schedule**.
+2. Choose the channel's **current setpoint** sensor. Use one card for each heating channel.
+
+Drag a point to change its time and temperature. To set exact values, or the ramp, tap a point and use the boxes below the graph.
+Dragging moves in steps of 5 minutes and 0.5 °C.
+
+- **Nothing is sent until you press Save to thermostat.** Until then, the grey line shows the schedule the thermostat has.
+- A point can't pass the periods next to it, because the thermostat can put period times in order and move temperatures to other periods.
+- Where two periods are closer together than the ramp, the line is dotted. What the thermostat does there is not known.
+- The card is read-only, and says why, if the thermostat is offline or in °F, or if the channel isn't in Multi mode with heating or cooling control.
+- An automation that writes setpoints will replace what you save here the next time it runs.
+- The line for the current time uses Home Assistant's time zone and assumes the thermostat's clock agrees.
+
+In YAML:
+
+```yaml
+type: custom:evo-schedule-card
+entity: sensor.rex_lamp_a_current_setpoint
+title: Rex # optional
+```
+
 ## Help identify the pins
 
 On the thermostat's device page, choose **Download diagnostics**. The file lists every pin value.
