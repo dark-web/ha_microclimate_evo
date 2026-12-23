@@ -44,15 +44,19 @@ class EvoClient:
             raise EvoError("Unexpected answer from the Blynk cloud")
         return data
 
-    async def async_set_pin(self, pin: str, value: float) -> None:
-        """Store a new value for one pin."""
-        await self._get("update", {pin: str(value)})
+    async def async_set_pin(self, pin: str, value: float | str) -> None:
+        """Store a new value for one pin.
 
-    async def _get(self, endpoint: str, params: dict[str, str] | None = None) -> Any:
+        Blynk returns a value of several parts joined by NUL, and takes it as the
+        same parameter repeated once per part.
+        """
+        await self._get("update", [(pin, part) for part in str(value).split("\0")])
+
+    async def _get(self, endpoint: str, params: list[tuple[str, str]] | None = None) -> Any:
         try:
             async with self._session.get(
                 f"{BASE_URL}/{endpoint}",
-                params={"token": self._token, **(params or {})},
+                params=[("token", self._token), *(params or [])],
                 timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
             ) as resp:
                 status = resp.status

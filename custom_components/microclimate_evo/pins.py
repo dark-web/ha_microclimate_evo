@@ -108,6 +108,9 @@ SWITCH_OFF = 0
 # the two the thermostat obeys is not known, so do not write either.
 PERIODIC_INTERVAL_PIN = "v55"
 PERIODIC_DURATION_PIN = "v116"
+# The thermostat's own date and clock. The clock can be minutes out, so only use
+# them to see that the thermostat is still sending.
+CLOCK_PINS = ("v26", "v27")
 UNIT_PINS = ("v8", "v9")
 
 
@@ -150,6 +153,17 @@ def clock_time(value: Any) -> time | None:
         return time(seconds // 3600, seconds % 3600 // 60, seconds % 60)
     except ValueError:
         return None
+
+
+def with_clock_time(value: Any, new: time) -> str | None:
+    """Put a new time into a period's stored value, which holds it twice, and keep the rest."""
+    if clock_time(value) is None:
+        return None
+    first, second, *rest = [*value.split("\0"), None]
+    if first != second:
+        return None
+    seconds = str(new.hour * 3600 + new.minute * 60)
+    return "\0".join([seconds, seconds, *rest[:-1]])
 
 
 def is_celsius(pins: dict[str, Any]) -> bool:

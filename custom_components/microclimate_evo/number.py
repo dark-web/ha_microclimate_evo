@@ -1,14 +1,15 @@
-"""Schedule setpoints: 8 per heating channel, writable."""
+"""Schedule setpoints (8 per heating channel) and ramp time, writable."""
 from __future__ import annotations
 
 from typing import Any
 
 from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode
-from homeassistant.const import UnitOfTemperature
+from homeassistant.const import EntityCategory, Platform, UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import SETPOINT_MAX, SETPOINT_MIN
+from .const import DOMAIN, RAMP_MAX, SETPOINT_MAX, SETPOINT_MIN
 from .coordinator import EvoConfigEntry, EvoCoordinator
 from .entity import EvoEntity
 from .pins import HEAT_CHANNELS, PERIODS, HeatChannel, clock_time, is_celsius, number
@@ -56,16 +57,51 @@ class PeriodSetpoint(EvoEntity, NumberEntity):
         await self.coordinator.async_set_setpoint(self._channel, self._index, round(value, 1))
 
 
+class RampTime(EvoEntity, NumberEntity):
+    """How long before a period's time the channel starts to change temperature."""
+
+    _attr_device_class = NumberDeviceClass.DURATION
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_mode = NumberMode.BOX
+    _attr_native_max_value = RAMP_MAX
+    _attr_native_min_value = 0
+    _attr_native_step = 1
+    _attr_native_unit_of_measurement = UnitOfTime.MINUTES
+    _attr_translation_key = "ramp"
+
+    def __init__(self, coordinator: EvoCoordinator, channel: HeatChannel) -> None:
+        super().__init__(coordinator, f"channel_{channel.number}_ramp")
+        self._channel = channel
+        self._attr_translation_placeholders = {"channel": channel.name(coordinator.data.pins)}
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._channel.takes_setpoints(self.coordinator.data.pins)
+
+    @property
+    def native_value(self) -> float | None:
+        return number(self.coordinator.data.pins.get(self._channel.ramp_pin))
+
+    async def async_set_native_value(self, value: float) -> None:
+        await self.coordinator.async_set_ramp(self._channel, round(value))
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: EvoConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     coordinator = entry.runtime_data
     pins = coordinator.data.pins
+    channels = [channel for channel in HEAT_CHANNELS if channel.in_use(pins)]
+    registry = er.async_get(hass)
+    for channel in channels:
+        # The ramp time was a read-only sensor in earlier versions.
+        if old := registry.async_get_entity_id(Platform.SENSOR, DOMAIN, f"{entry.entry_id}_channel_{channel.number}_ramp"):
+            registry.async_remove(old)
+    async_add_entities(RampTime(coordinator, channel) for channel in channels)
     if not is_celsius(pins):
         return  # The limits above are in °C, and no °F thermostat has been seen.
     async_add_entities(
         PeriodSetpoint(coordinator, channel, index)
-        for channel in HEAT_CHANNELS
-        if channel.in_use(pins)
+        for channel in channels
         for index in range(PERIODS)
     )
