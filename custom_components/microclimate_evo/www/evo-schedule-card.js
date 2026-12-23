@@ -4,6 +4,11 @@
  * Reads the attributes of the channel's "current setpoint" sensor. Dragging a
  * point only changes a draft in the browser. Nothing is sent until Save is
  * pressed, which calls microclimate_evo.set_schedule once.
+ *
+ * It can also draw two lines to compare with. Neither is ever sent anywhere:
+ * - a curve, from any sensor that has a curve_today attribute, which is a list
+ *   of {time, temperature} in °C;
+ * - the measured temperature so far today, from any sensor's history.
  */
 const DOMAIN = "microclimate_evo";
 const ACTION = "set_schedule";
@@ -18,6 +23,9 @@ const DRAG_START_PX = 4;
 const HEIGHT = 250;
 const PLOT = { left: 42, right: 12, top: 34, bottom: 24 };
 const SAVED_WAIT_MS = 5000;
+const HISTORY_MS = 5 * 60000; // how often to read the measured temperature's history again
+const HOLD_MINUTES = 10;
+const THIN_MINUTES = 2;
 
 const READ_ONLY = {
   offline: "The thermostat is offline, so the schedule can't be changed.",
@@ -69,6 +77,38 @@ export function valueAt(points, ramp, t) {
   return { v: segment.v1 + part * (segment.v2 - segment.v1), unsure: segment.unsure };
 }
 
+/**
+ * Today's readings from a sensor's history, as {t, v}. v is null where the
+ * sensor was unavailable, which leaves a gap in the line. `clock` turns a
+ * timestamp into {date, minutes} in Home Assistant's time zone.
+ */
+export function readings(states, clock, today, convert = (v) => v) {
+  const found = [];
+  for (const { s, lu, lc } of states) {
+    const { date, minutes } = clock((lu ?? lc) * 1000);
+    if (date > today) break;
+    const t = date < today ? 0 : minutes;
+    const v = s === "" || !Number.isFinite(Number(s)) ? null : convert(Number(s));
+    const last = found.at(-1);
+    if (t === 0) found.length = 0; // only the state at midnight counts
+    // History only has changes, so a long wait means the value stayed the same.
+    else if (last && last.v !== null && (v === null || t - last.t > HOLD_MINUTES)) found.push({ t, v: last.v });
+    else if (last && last.v !== null && v !== null && found.length > 1 && t - last.t < THIN_MINUTES) continue;
+    if (v !== null || last?.v != null) found.push({ t, v });
+  }
+  return found;
+}
+
+/** Straight lines between the points of a curve, and nothing in its gaps. */
+export function curveAt(curve, t) {
+  const i = curve.findIndex((p) => p.t >= t);
+  const to = curve[i];
+  if (to?.t === t) return to.v;
+  const from = curve[i - 1];
+  if (!to || !from || to.v === null || from.v === null) return null;
+  return from.v + ((t - from.t) / (to.t - from.t)) * (to.v - from.v);
+}
+
 /** The times a period may take without passing its neighbours. */
 export function timeLimits(points, index) {
   return [
@@ -100,6 +140,8 @@ const STYLE = `
   .line { stroke: var(--primary-color); stroke-width: 2; fill: none; stroke-linecap: round; }
   .line.unsure { stroke-dasharray: 2 5; }
   .saved { stroke: var(--secondary-text-color); stroke-width: 1.5; fill: none; opacity: 0.55; }
+  .curve { stroke: var(--evo-curve-color, #eb6834); stroke-width: 2; fill: none; stroke-linejoin: round; }
+  .measured { stroke: var(--evo-measured-color, #7a56e0); stroke-width: 2; fill: none; stroke-linejoin: round; }
   .now, .cross { stroke: var(--secondary-text-color); stroke-width: 1; }
   .cross { opacity: 0.6; }
   .point { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; padding: 0; border: 0;
@@ -116,6 +158,11 @@ const STYLE = `
   .bubble { position: absolute; top: 0; transform: translateX(-50%); padding: 2px 8px; border-radius: 6px;
     font-size: 13px; line-height: 20px; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums;
     background: var(--primary-text-color); color: var(--ha-card-background, var(--card-background-color, #fff)); }
+  .legend { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 4px 0 0; color: var(--primary-text-color); font-size: 13px; line-height: 20px; }
+  .legend span::before { content: ""; display: inline-block; width: 16px; height: 2px; margin-right: 6px;
+    vertical-align: middle; background: var(--primary-color); }
+  .legend .curve-name::before { background: var(--evo-curve-color, #eb6834); }
+  .legend .measured-name::before { background: var(--evo-measured-color, #7a56e0); }
   .key { margin: 4px 0 0; color: var(--secondary-text-color); font-size: 13px; line-height: 18px; }
   .edit { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, 1fr); align-items: end; gap: 8px 12px; margin-top: 8px; }
   .period { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; height: 44px; font-weight: 500; }
@@ -145,6 +192,7 @@ const BODY = `
     <header><h2></h2><span class="live"></span></header>
     <div class="notice reason" hidden></div>
     <div class="plot" hidden><svg aria-hidden="true"></svg><div class="points"></div><div class="bubble" hidden></div></div>
+    <p class="legend" hidden><span>Thermostat setpoint and ramps</span><span class="curve-name"></span><span class="measured-name"></span></p>
     <p class="key" hidden></p>
     <div class="edit" hidden>
       <div class="period">
@@ -184,7 +232,7 @@ class EvoScheduleCard extends HTMLElement {
 
   static getStubConfig(hass) {
     const entity = Object.keys(hass.states).find((id) => isSchedule(hass, id));
-    return { entity: entity ?? "" };
+    return entity ? suggestedConfig(hass, entity) : { entity: "" };
   }
 
   static getConfigForm() {
@@ -195,27 +243,45 @@ class EvoScheduleCard extends HTMLElement {
           required: true,
           selector: { entity: { filter: { integration: DOMAIN, domain: "sensor", device_class: "temperature" } } },
         },
+        { name: "curve_entity", selector: { entity: { filter: { domain: "sensor", device_class: "temperature" } } } },
+        { name: "temperature_entity", selector: { entity: { filter: { domain: "sensor", device_class: "temperature" } } } },
         { name: "title", selector: { text: {} } },
       ],
-      computeLabel: (field) => (field.name === "entity" ? "Current setpoint sensor" : "Title"),
+      computeLabel: (field) =>
+        ({
+          entity: "Current setpoint sensor",
+          curve_entity: "Curve to compare with",
+          temperature_entity: "Temperature probe",
+          title: "Title",
+        })[field.name],
       computeHelper: (field) =>
-        field.name === "entity" ? "The heating channel's current setpoint. It holds the schedule." : undefined,
+        ({
+          entity: "The heating channel's current setpoint. It holds the schedule.",
+          curve_entity: "Optional. A sensor with a curve_today attribute, such as Vivarium Climate's target temperature.",
+          temperature_entity: "Optional. Any temperature sensor. Its readings so far today are drawn on the graph.",
+        })[field.name],
     };
   }
 
   setConfig(config) {
     if (!config.entity) throw new Error("Choose the current setpoint sensor of a heating channel");
     if (config.entity !== this._config?.entity) this._clearDraft();
+    if (config.temperature_entity !== this._config?.temperature_entity) this._history = null;
     this._config = config;
     this._render();
+    this._loadHistory();
   }
 
   set hass(hass) {
-    const id = this._config?.entity;
+    const ids = [this._config?.entity, this._config?.curve_entity, this._config?.temperature_entity];
     const changed =
-      !this._hass || this._hass.states[id] !== hass.states[id] || this._hass.services !== hass.services;
+      !this._hass ||
+      ids.some((id) => this._hass.states[id] !== hass.states[id]) ||
+      this._hass.services !== hass.services;
+    const first = !this._hass;
     this._hass = hass;
     if (changed) this._render();
+    if (first) this._loadHistory();
   }
 
   getCardSize() {
@@ -232,8 +298,12 @@ class EvoScheduleCard extends HTMLElement {
       this._render();
     });
     this._observer.observe(this._el(".plot"));
-    this._timer = setInterval(() => this._render(), 60000); // moves the "now" line
+    this._timer = setInterval(() => {
+      this._render(); // moves the "now" line
+      if (Date.now() - (this._history?.read ?? 0) > HISTORY_MS) this._loadHistory();
+    }, 60000);
     this._render();
+    this._loadHistory();
   }
 
   disconnectedCallback() {
@@ -255,6 +325,93 @@ class EvoScheduleCard extends HTMLElement {
     const points = attributes.schedule.map((p) => ({ t: toMinutes(p.time), v: p.temperature }));
     if (!points.length || points.some((p) => p.t === null || typeof p.v !== "number")) return null;
     return { points, ramp: attributes.ramp ?? 0, unit: attributes.schedule_unit ?? "°C" };
+  }
+
+  /** Today's curve to compare with, or a note on why there is none. */
+  _curve(live) {
+    const id = this._config.curve_entity;
+    if (!id || live.unit !== "°C") return {};
+    const state = this._hass.states[id];
+    if (!state) return { note: `${id} was not found, so there is no curve.` };
+    if (state.state === "unavailable") return { note: `${id} is unavailable, so there is no curve.` };
+    const points = Array.isArray(state.attributes.curve_today)
+      ? state.attributes.curve_today.map((p) => ({ t: toMinutes(p.time), v: p.temperature }))
+      : [];
+    if (points.length < 2 || points.some((p) => p.t === null || typeof p.v !== "number")) {
+      return { note: `${id} has no daily curve. If it is from Vivarium Climate, update that integration.` };
+    }
+    return { points, name: state.attributes.friendly_name ?? id };
+  }
+
+  /** Date and minutes since midnight in Home Assistant's time zone, which the thermostat is assumed to share. */
+  _clock(ms) {
+    const timeZone = this._hass.config?.time_zone;
+    if (this._format?.timeZone !== timeZone) {
+      // Swedish dates sort as text: 2026-12-23 15:04:05.
+      const format = new Intl.DateTimeFormat("sv-SE", {
+        year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZone,
+      });
+      this._format = { timeZone, format };
+    }
+    const [date, time] = this._format.format.format(ms).split(" ");
+    return { date, minutes: toMinutes(time) + Number(time.slice(6)) / 60 };
+  }
+
+  async _loadHistory() {
+    const id = this._config?.temperature_entity;
+    if (!id || !this._hass?.callWS || !this.isConnected) return;
+    const load = (this._load = {}); // a later call replaces this one
+    const now = Date.now();
+    // An hour early, in case the clocks changed today. readings() leaves out yesterday.
+    const start = now - (this._clock(now).minutes + 60) * 60000;
+    let history;
+    try {
+      const found = await this._hass.callWS({
+        type: "history/history_during_period",
+        start_time: new Date(start).toISOString(),
+        entity_ids: [id],
+        minimal_response: true,
+        no_attributes: true,
+        significant_changes_only: false,
+      });
+      history = { id, read: now, states: found[id] ?? [] };
+    } catch (err) {
+      // Keep what there is, and try again at the next interval.
+      history = { id, read: now, states: this._history?.states ?? [], failed: true };
+    }
+    if (load !== this._load || !this.isConnected) return;
+    this._history = history;
+    this._render();
+  }
+
+  /** The measured temperature so far today, or a note on why there is none. */
+  _measured(live) {
+    const id = this._config.temperature_entity;
+    if (!id || live.unit !== "°C") return {};
+    const state = this._hass.states[id];
+    if (!state) return { note: `${id} was not found, so there is no measured temperature.` };
+    if (!this._history) return {};
+    const now = Date.now();
+    // A drag draws many times a second, and there can be thousands of readings.
+    const key = [this._history, state, Math.floor(now / 60000)];
+    if (this._measuredKey?.every((part, i) => part === key[i])) return this._measuredResult;
+    this._measuredKey = key;
+    return (this._measuredResult = this._readMeasured(state, now));
+  }
+
+  _readMeasured(state, now) {
+    const states = [...this._history.states];
+    // History is read every few minutes. The state now brings it up to date.
+    states.push({ s: state.state, lu: Math.max(Date.parse(state.last_updated) / 1000, states.at(-1)?.lu ?? 0) });
+    states.push({ s: state.state, lu: now / 1000 });
+    const convert = state.attributes.unit_of_measurement === "°F" ? (v) => ((v - 32) * 5) / 9 : undefined;
+    const clock = (ms) => this._clock(ms);
+    const points = readings(states, clock, clock(now).date, convert);
+    const name = state.attributes.friendly_name ?? this._config.temperature_entity;
+    if (this._history.failed) return { points, name, note: `The history of ${name} couldn't be read.` };
+    if (!this._history.states.length) return { points, name, note: `${name} has no history for today yet.` };
+    return { points, name };
   }
 
   _reason() {
@@ -314,6 +471,10 @@ class EvoScheduleCard extends HTMLElement {
     plot.addEventListener("pointerup", (ev) => this._pointerEnd(ev, true));
     plot.addEventListener("pointercancel", (ev) => this._pointerEnd(ev, false));
     plot.addEventListener("pointerleave", () => this._setCross(null));
+    // There is no hovering on a phone, so a tap away from the points shows the values there.
+    plot.addEventListener("click", (ev) => {
+      if (ev.pointerType === "touch" && !ev.target.closest(".point")) this._setCross(this._position(ev).x);
+    });
     // Keeps a drag from scrolling the page or opening Home Assistant's sidebar on a phone.
     plot.addEventListener(
       "touchstart",
@@ -538,7 +699,7 @@ class EvoScheduleCard extends HTMLElement {
     for (const part of [".plot", "details"]) this._show(part, live);
     if (!live) {
       this._canEdit = false;
-      for (const part of [".key", ".edit", ".message", ".actions"]) this._show(part, false);
+      for (const part of [".legend", ".key", ".edit", ".message", ".actions"]) this._show(part, false);
       this._el(".live").textContent = "";
       this._show(".reason", true);
       this._el(".reason").textContent = !state
@@ -555,8 +716,12 @@ class EvoScheduleCard extends HTMLElement {
     this._canEdit = !reason && !this._saving;
     const draft = this._draft(live);
     const setpoint = Number(state.state);
-    this._el(".live").textContent =
-      state.state !== "" && Number.isFinite(setpoint) ? `Now ${setpoint.toFixed(1)} ${live.unit}` : "";
+    const probe = this._measured(live).points?.at(-1)?.v;
+    const now = [
+      state.state !== "" && Number.isFinite(setpoint) ? `Set ${setpoint.toFixed(1)}` : "",
+      probe != null ? `Measured ${probe.toFixed(1)}` : "",
+    ].filter(Boolean);
+    this._el(".live").textContent = now.length ? `${now.join(" · ")} ${live.unit}` : "";
     this._show(".reason", reason);
     this._el(".reason").textContent = reason ?? "";
     this._renderPlot(live, draft, Boolean(reason));
@@ -572,9 +737,13 @@ class EvoScheduleCard extends HTMLElement {
     plot.classList.toggle("dragging", Boolean(this._drag?.moved));
     plot.classList.toggle("unused", this._state.attributes.read_only_reason === "mode");
 
+    const curve = this._curve(live);
+    const measured = this._measured(live);
     // The axis stays still during a drag, so the point stays under the finger.
     if (!this._drag || !this._range) {
-      const values = [...live.points, ...draft.points].map((p) => p.v);
+      const values = [...live.points, ...draft.points, ...(curve.points ?? []), ...(measured.points ?? [])]
+        .map((p) => p.v)
+        .filter((v) => v !== null);
       const room = live.unit === "%" ? 5 : 3;
       this._range = [Math.floor(Math.min(...values) - room), Math.ceil(Math.max(...values) + room)];
     }
@@ -603,6 +772,12 @@ class EvoScheduleCard extends HTMLElement {
     const lines = segments(draft.points, draft.ramp);
     parts.push(`<g clip-path="url(#area)">`);
     parts.push(`<line class="now" x1="${x(now)}" x2="${x(now)}" y1="${PLOT.top}" y2="${PLOT.top + h}"/>`);
+    if (curve.points) {
+      parts.push(`<polyline class="curve" points="${curve.points.map((p) => `${x(p.t)},${y(p.v)}`).join(" ")}"/>`);
+    }
+    for (const run of runs(measured.points ?? [])) {
+      parts.push(`<polyline class="measured" points="${run.map((p) => `${x(p.t)},${y(p.v)}`).join(" ")}"/>`);
+    }
     if (this._changed(live, draft)) {
       parts.push(...segments(live.points, live.ramp).map((s) => line(s, "saved")));
     }
@@ -620,7 +795,15 @@ class EvoScheduleCard extends HTMLElement {
       const found = valueAt(draft.points, draft.ramp, t);
       if (found) {
         parts.push(`<line class="cross" x1="${x(t)}" x2="${x(t)}" y1="${PLOT.top - 8}" y2="${PLOT.top + h}"/>`);
-        label = { at: x(t), text: `${toText(t)} · ${found.unsure ? "about " : ""}${found.v.toFixed(1)} ${live.unit}` };
+        const others = [["Curve", curve], ["Measured", measured]]
+          .map(([name, { points }]) => [name, points ? curveAt(points, t) : null])
+          .filter(([, value]) => value !== null)
+          .map(([name, value]) => ` · ${name} ${value.toFixed(1)}`);
+        const setpoint = `${found.unsure ? "about " : ""}${found.v.toFixed(1)}`;
+        label = {
+          at: x(t),
+          text: `${toText(t)} · ${others.length ? "Set " : ""}${setpoint}${others.join("")} ${live.unit}`,
+        };
       }
     }
     // Every value above is a number this card worked out, so there is nothing to escape.
@@ -647,7 +830,18 @@ class EvoScheduleCard extends HTMLElement {
       );
     });
 
+    this._show(".legend", curve.points || measured.points);
+    for (const [selector, { name }] of [[".curve-name", curve], [".measured-name", measured]]) {
+      this._show(selector, name);
+      this._el(selector).textContent = name ?? "";
+    }
+
     const notes = [];
+    if (curve.note) notes.push(curve.note);
+    if (measured.note) notes.push(measured.note);
+    if (curve.points && !readOnly) {
+      notes.push("If an automation sets this schedule, periods that have passed may already hold tomorrow's values.");
+    }
     if (this._changed(live, draft)) notes.push("Grey line: the schedule on the thermostat now.");
     if (lines.some((s) => s.unsure)) {
       notes.push("Dotted: these periods are closer together than the ramp, so the thermostat's real path isn't known.");
@@ -656,12 +850,8 @@ class EvoScheduleCard extends HTMLElement {
     this._el(".key").textContent = notes.join(" ");
   }
 
-  /** Minutes since midnight in Home Assistant's time zone, which the thermostat is assumed to share. */
   _now() {
-    const text = new Intl.DateTimeFormat("en-GB", {
-      hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: this._hass.config?.time_zone,
-    }).format(new Date());
-    return toMinutes(text);
+    return this._clock(Date.now()).minutes;
   }
 
   _renderEditor(draft, reason, resetInputs) {
@@ -722,6 +912,22 @@ class EvoScheduleCard extends HTMLElement {
 
 const inOrder = (points) => points.every((p, i) => i === 0 || p.t > points[i - 1].t);
 
+/** The parts of a line between its gaps. */
+function runs(points) {
+  const found = [[]];
+  for (const p of points) {
+    if (p.v === null) found.push([]);
+    else found.at(-1).push(p);
+  }
+  return found.filter((run) => run.length > 1);
+}
+
+/** Start with the channel's own probe, which can be changed for any other. */
+function suggestedConfig(hass, entity) {
+  const probe = entity.replace(/_current_setpoint$/, "_temperature");
+  return probe !== entity && hass.states[probe] ? { entity, temperature_entity: probe } : { entity };
+}
+
 const isSchedule = (hass, id) => id.startsWith("sensor.") && Array.isArray(hass.states[id]?.attributes.schedule);
 
 function titleOf(hass, id) {
@@ -742,6 +948,6 @@ customElements.whenDefined("home-assistant").then(() => {
     preview: true,
     documentationURL: "https://github.com/dark-web/ha_microclimate_evo#schedule-card",
     getEntitySuggestion: (hass, id) =>
-      isSchedule(hass, id) ? { config: { type: "custom:evo-schedule-card", entity: id } } : null,
+      isSchedule(hass, id) ? { config: { type: "custom:evo-schedule-card", ...suggestedConfig(hass, id) } } : null,
   });
 });

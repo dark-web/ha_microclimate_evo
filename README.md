@@ -125,7 +125,27 @@ In YAML:
 type: custom:evo-schedule-card
 entity: sensor.rex_lamp_a_current_setpoint
 title: Rex # optional
+curve_entity: sensor.rex_climate_target_temperature # optional
+temperature_entity: sensor.rex_lamp_a_temperature # optional
 ```
+
+### Compare with a target curve and a probe
+
+<img src="docs/schedule-card-compare.png" width="500" alt="The schedule card with a target curve and measured temperatures">
+
+_The readings in this picture are simulated._
+
+The card can draw two more lines on the same graph as the setpoints and ramps. Both are optional, and you choose the
+sensors in the card's editor. Point at the graph, or tap it on a phone, to read all the values at that time.
+
+**Temperature probe** (`temperature_entity`) draws the measured temperature so far today. Any temperature sensor will do.
+A new card starts with the channel's own probe. The readings come from Home Assistant's history, so a sensor left out of
+the recorder only has its present value. The line has a gap where the sensor was unavailable.
+
+**Curve to compare with** (`curve_entity`) draws a target curve. It works with [Vivarium Climate](https://github.com/dark-web/ha_vivarium_climate)'s target temperature sensor, and with
+any sensor that has a `curve_today` attribute: a list of `{time: "HH:MM", temperature: number}` in °C, in time order.
+If an automation copies setpoints to the thermostat a day ahead, periods that have passed can already hold tomorrow's
+values, so they may not match today's curve.
 
 ## Help identify the pins
 
