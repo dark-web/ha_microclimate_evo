@@ -24,7 +24,7 @@ Anyone who has the token can control the heating. Do not post it in an issue.
 | Entity | For | Writable |
 |---|---|---|
 | Temperature, current setpoint, power, low and high alarm limits, mode, control, output type | each heating channel | no |
-| Period 1 to 8 setpoint, with the period's time in the `time` attribute | each heating channel | yes, 5 to 40 °C |
+| Period 1 to 8 setpoint, with the period's time in the `time` attribute | each heating channel | yes, 5 to 40 °C in steps of 0.5 |
 | Period 1 to 8 time | each heating channel | yes, to the minute |
 | Ramp time | each heating channel | yes, 0 to 180 minutes |
 | State, temperature, low and high alarm limits, mode, control, output type, on time, off time, periodic interval and duration | the on/off channel | no |
@@ -44,6 +44,7 @@ Anyone who has the token can control the heating. Do not post it in an issue.
 - In day and night mode, the thermostat's own on and off times may switch the output again after you use the switch.
 - The on and off times are only shown while the on/off channel is in day and night or periodic mode. In periodic mode they are the start and finish.
 - The periodic interval is the value the Microclimate app shows, which it keeps in v55. The channel's own pin for it seems to be v115, and it is not known which one the thermostat uses.
+- The thermostat works in steps of 0.5 °C, so other setpoints are rounded to the nearest step before they are sent.
 - A value is sent only if it differs and the thermostat is online. It is then read back from the cloud, which shows it was stored but not that the thermostat applied it.
 - Setpoints are left out if the thermostat is set to °F.
 

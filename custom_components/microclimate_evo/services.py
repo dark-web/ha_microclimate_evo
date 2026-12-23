@@ -49,7 +49,7 @@ async def _async_set_schedule(entity: Entity, call: ServiceCall) -> None:
         raise ServiceValidationError("The thermostat is set to °F, which is not supported")
     await entity.coordinator.async_set_schedule(
         description.channel,
-        [(period["time"], round(period["temperature"], 1)) for period in call.data["periods"]],
+        [(period["time"], period["temperature"]) for period in call.data["periods"]],
         call.data.get("ramp"),
     )
 

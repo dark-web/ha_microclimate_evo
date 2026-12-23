@@ -17,7 +17,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .api import EvoAuthError, EvoClient, EvoError
-from .const import CONF_POLL_INTERVAL, DOMAIN, POLL_INTERVAL_DEFAULT, READ_BACK_DELAY, READ_BACK_TRIES
+from .const import CONF_POLL_INTERVAL, DOMAIN, POLL_INTERVAL_DEFAULT, READ_BACK_DELAY, READ_BACK_TRIES, SETPOINT_STEP
 from .pins import (
     CLOCK_PINS,
     PERIODS,
@@ -137,6 +137,8 @@ class EvoCoordinator(DataUpdateCoordinator[EvoData]):
             await self._async_write(SWITCH_PIN, new_value, applied=lambda pins: switched_on(pins) is on)
 
     async def _async_write_setpoint(self, channel: HeatChannel, index: int, value: float) -> None:
+        value = round(value / SETPOINT_STEP) * SETPOINT_STEP
+
         def new_value(pins: dict[str, Any]) -> float:
             _check_schedule_in_use(channel, pins)
             return value
