@@ -1,7 +1,6 @@
 """Tests against a mocked Blynk cloud."""
 import asyncio
 import json
-import re
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -813,11 +812,16 @@ async def test_card_is_served(hass, hass_client_no_auth):
     client = await hass_client_no_auth()
     with patch("homeassistant.components.onboarding.async_is_onboarded", return_value=True):
         page = await (await client.get("/")).text()
-    url = re.search(r"/microclimate_evo/evo-schedule-card\.js\?v=[0-9a-f]{12}", page)
-    response = await client.get(url[0])
+    # A saved page from before an update must load the current card, so the address is fixed.
+    url = "/api/microclimate_evo/evo-schedule-card.js"
+    assert f'"{url}"' in page
+    response = await client.get(url)
     assert response.status == 200
+    assert response.headers["Cache-Control"] == "no-cache"
     assert "javascript" in response.headers["Content-Type"]
     assert "evo-schedule-card" in await response.text()
+    again = await client.get(url, headers={"If-None-Match": response.headers["ETag"]})
+    assert again.status == 304
 
 
 async def test_setpoints_are_rounded_to_half_degrees(hass, aioclient_mock):
