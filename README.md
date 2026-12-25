@@ -102,7 +102,9 @@ The Evo Connected Pro is untested, and its humidity sensor only shows as a raw p
 ## Schedule card
 
 The integration includes a dashboard card that draws a heating channel's 8 periods and ramps across 24 hours.
-It loads by itself, so there is nothing else to install. After an update, reload the page or reopen the app if the card is missing.
+It loads by itself, so there is nothing else to install. If the card is missing or lacks a setting described here after an
+update, the browser is showing a saved copy: clear its cache for Home Assistant, or in the iPhone app use **Settings** >
+**Reset frontend cache**.
 
 <img src="docs/schedule-card.png" width="500" alt="The schedule card with one point being moved">
 
